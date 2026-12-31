@@ -10,10 +10,14 @@ static const uint32_t PALETTE[PALETTE_N] = {
 	0x0277BD, 0x1565C0, 0x283593, 0x4527A0, 0x6A1B9A, 0xAD1457, 0xE91E63, 0xE538B1,
 	0xE647B6, 0xF06292, 0xF7A8D8, 0xEABEF3, 0xFFFFFF, 0x9AA3B5, 0x424242, 0x101014,
 };
-static const char *const PART_NAMES[VC_PARTS] = {"Settings", "Clock & icons"};
-static const char *const PART_HELP[VC_PARTS] = {
-	"The Settings app.",
-	"The time, Wi-Fi and the house. New: tried once first."};
+static const char *const PART_NAMES[PARTS] = {"Settings", "Clock & icons", "Top bar", "Battery", "Corner icon", "Guide icon"};
+static const char *const PART_HELP[PARTS] = {
+	"The Settings app, and its page on the home screen.",
+	"The time, the percent, Wi-Fi, Bluetooth and the house.",
+	"The strip behind the clock. Works best with a light theme on.",
+	"The filling of the battery.",
+	"The round notification icon in the top right corner.",
+	"The picture beside User's Guide on Settings' page."};
 
 #define BG 0x14161D
 #define PANEL 0x222632
@@ -24,7 +28,7 @@ static const char *const PART_HELP[VC_PARTS] = {
 #define PINK 0xE538B1
 
 #define TAB_Y 64
-#define TAB_W 184
+#define TAB_W 150
 #define TAB_H 40
 #define GRID_X 440
 #define GRID_Y 178
@@ -33,6 +37,7 @@ static const char *const PART_HELP[VC_PARTS] = {
 #define BAR_W 360
 #define BAR_Y 190
 #define BAR_STEP 60
+#define ARROW_W 60
 
 typedef struct { int x, w; Key key; const char *label; } Button;
 #define BUTTON_Y 488
@@ -43,7 +48,7 @@ static const Button ON_MAIN[] = {
 static const Button ON_TUNE[] = {{32, 104, K_CROSS, "X  Save"}, {144, 156, K_CIRCLE, "O  Back"}, {0}};
 static const Button ON_CONFIRM[] = {{32, 300, K_CROSS, "X  Yes, undo it all"}, {344, 180, K_CIRCLE, "O  Cancel"}, {0}};
 static const Button ON_REPORT[] = {{32, 180, K_CIRCLE, "O  Back"}, {224, 140, K_UP, "Up"}, {376, 140, K_DOWN, "Down"}, {0}};
-static const Button ON_ASK[] = {{32, 220, K_CROSS, "X  Yes, keep it"}, {264, 220, K_CIRCLE, "O  No, turn it off"}, {0}};
+static const Button ON_ASK[] = {{32, 220, K_CROSS, "X  Yes, keep them"}, {264, 240, K_CIRCLE, "O  No, turn them off"}, {0}};
 static const Button *const BUTTONS[] = {ON_MAIN, ON_TUNE, ON_CONFIRM, ON_REPORT, ON_ASK};
 
 static int shift_of(int channel) { return 16 - 8 * channel; }
@@ -55,6 +60,8 @@ void ui_init(Ui *ui) {
 		ui->colour[i] = PALETTE[ui->at];
 }
 
+uint32_t ui_heart(const Ui *ui) { return ui->on[VC_BATTERY] ? ui->colour[VC_BATTERY] : PINK; }
+
 static void pick(Ui *ui, int at) {
 	ui->at = at;
 	ui->colour[ui->part] = PALETTE[at];
@@ -63,20 +70,32 @@ static void pick(Ui *ui, int at) {
 
 static void go(Ui *ui, int part) {
 	ui->part = part;
-	for (int i = 0; i < PALETTE_N; i++)
+	for (int i = 0; part < VC_PARTS && i < PALETTE_N; i++)
 		if (PALETTE[i] == ui->colour[part])
 			ui->at = i;
 }
 
+static Action choose(Ui *ui, int by) {
+	int k = ui->part - P_CORNER, n = CHOICE_FILE + ui->files;
+	ui->choice[k] = (ui->choice[k] + by + n) % n;
+	ui->bad[k] = 0;
+	return DO_PICTURE;
+}
+
 Action ui_key(Ui *ui, Key k) {
+	int colours = ui->part < VC_PARTS;
 	switch (ui->mode) {
 	case MAIN: {
 		int at = ui->at;
 		if (k == K_L || k == K_R) {
-			go(ui, (ui->part + (k == K_R ? 1 : VC_PARTS - 1)) % VC_PARTS);
+			go(ui, (ui->part + (k == K_R ? 1 : PARTS - 1)) % PARTS);
 			return DO_NOTHING;
 		}
-		{
+		if (!colours && (k == K_LEFT || k == K_RIGHT))
+			return choose(ui, k == K_RIGHT ? 1 : -1);
+		if (!colours && k == K_CIRCLE)
+			return choose(ui, -ui->choice[ui->part - P_CORNER]);
+		if (colours) {
 			if (k == K_LEFT && at % 8)
 				at--;
 			else if (k == K_RIGHT && at % 8 < 7)
@@ -95,13 +114,16 @@ Action ui_key(Ui *ui, Key k) {
 			}
 		}
 		if (k == K_SELECT) {
-			static const uint32_t SET[VC_PARTS] = {0xE647B6, 0xE538B1};
+			static const uint32_t SET[VC_PARTS] = {0xE647B6, 0xE538B1, 0xEABEF3, 0xE538B1};
 			for (int i = 0; i < VC_PARTS; i++) {
 				ui->colour[i] = SET[i];
 				ui->on[i] = 1;
 			}
+			for (int i = 0; i < 2; i++)
+				if (ui->choice[i] == CHOICE_SONY)
+					ui->choice[i] = CHOICE_OURS;
 			go(ui, ui->part);
-			return DO_NOTHING;
+			return DO_LOOK;
 		}
 		if (k == K_TRIANGLE)
 			ui->mode = CONFIRM;
@@ -152,12 +174,16 @@ Action ui_touch(Ui *ui, int x, int y) {
 		for (const Button *b = BUTTONS[ui->mode]; b->label; b++)
 			if (x >= b->x && x < b->x + b->w)
 				return ui_key(ui, b->key);
-	if (ui->mode == MAIN && y >= TAB_Y && y < TAB_Y + TAB_H && x >= 32 && x < 32 + VC_PARTS * TAB_W)
+	if (ui->mode == MAIN && y >= TAB_Y && y < TAB_Y + TAB_H && x >= 32 && x < 32 + PARTS * TAB_W)
 		go(ui, (x - 32) / TAB_W);
 	else if (ui->mode == MAIN && x >= GRID_X && y >= GRID_Y) {
 		int c = (x - GRID_X) / CELL, r = (y - GRID_Y) / CELL;
-		if (c < 8 && r < 3)
-			pick(ui, r * 8 + c);
+		if (c < 8 && r < 3) {
+			if (ui->part < VC_PARTS)
+				pick(ui, r * 8 + c);
+			else if (c == 0 || c == 7)
+				return choose(ui, c ? 1 : -1);
+		}
 	}
 	if (ui->mode == TUNE && x >= BAR_X - 20 && x <= BAR_X + BAR_W + 20 && y >= BAR_Y - 15 && y < BAR_Y - 15 + 3 * BAR_STEP) {
 		int v = (x - BAR_X) * 255 / BAR_W;
@@ -206,6 +232,15 @@ static int text(const Font *f, int x, int y, uint32_t rgb, const char *s) {
 	return x;
 }
 
+static void picture(const unsigned char *c, int x, int y, int side) {
+	for (int j = 0; j < side; j++)
+		for (int i = 0; i < side; i++) {
+			const unsigned char *p = c + (j * THUMB / side * THUMB + i * THUMB / side) * 4;
+			if (p[3])
+				dot(x + i, y + j, (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2], p[3]);
+		}
+}
+
 static int width_of(const char *s, size_t n) {
 	int w = 0;
 	for (; n--; s++)
@@ -239,14 +274,14 @@ static int wrap(int x, int y, int w, uint32_t rgb, const char *s) {
 	return y;
 }
 
-/* Settings and the clock, roughly, as they will be. */
+/* Settings' page, roughly, as it will be. */
 static void preview(const Ui *ui) {
 	const int x = 32, y = 124, w = 368, h = 216;
 	uint32_t page = ui->on[VC_SETTINGS] ? ui->colour[VC_SETTINGS] : 0x6FA800;
 	uint32_t ink = ui->on[VC_ICONS] ? ui->colour[VC_ICONS] : 0xF6F6F6;
 	rect(x - 3, y - 3, w + 6, h + 6, 0x3A4052);
 	rect(x, y, w, h, 0xC9CBD6);
-	rect(x, y, w, 26, 0x30323A);
+	rect(x, y, w, 26, ui->on[VC_BAR] ? ui->colour[VC_BAR] : 0x30323A);
 	for (int j = 0; j < h - 34; j++)
 		for (int i = 0; i < w - 48; i++) {
 			int dx = i - 130, dy = j - 80, d = 100 - (dx * dx + dy * dy) / 1100;
@@ -261,15 +296,26 @@ static void preview(const Ui *ui) {
 	rect(x + 280, y + 8, 3, 8, 0x1C1418);
 	rect(x + 283, y + 5, 32, 15, 0x1C1418);
 	rect(x + 285, y + 7, 28, 11, 0xFFFFFF);
-	rect(x + 293, y + 8, 19, 9, 0x7DB81E);
-	rect(x + w - 40, y, 40, 28, 0x38B6FF);
-	/* the list, as in the app itself */
+	rect(x + 293, y + 8, 19, 9, ui->on[VC_BATTERY] ? ui->colour[VC_BATTERY] : 0x7DB81E);
+	if (ui->choice[0] == CHOICE_SONY || ui->bad[0])
+		rect(x + w - 40, y, 40, 28, 0x38B6FF);
+	else
+		picture(ui->thumb[0], x + w - 46, y + 2, 44);
 	text(&small, x + 34, y + 42, 0xFFFFFF, "Settings");
-	static const char *const ROWS[] = {"Network", "Theme & Background", "Sound & Display", "System"};
-	for (int i = 0; i < 4; i++) {
-		rect(x + 34, y + 72 + i * 34, w - 68, 1, 0xFFFFFF);
-		text(&small, x + 44, y + 76 + i * 34, 0xFFFFFF, ROWS[i]);
-	}
+	rect(x + 130, y + 72, 108, 60, 0xE8E8E8);
+	rect(x + 134, y + 76, 100, 52, page);
+	rect(x + 154, y + 102, 60, 22, 0x1E96D8);
+	text(&small, x + 163, y + 101, 0xFFFFFF, "Start");
+	if (ui->choice[1] == CHOICE_SONY || ui->bad[1])
+		rect(x + 44, y + 142, 56, 56, 0xE8592A);
+	else
+		picture(ui->thumb[1], x + 38, y + 136, 68);
+	text(&small, x + 120, y + 160, 0xFFFFFF, "User's Guide");
+}
+
+static void arrow(int x, int right) {
+	rect(x, GRID_Y, ARROW_W, 176, 0x343B4E);
+	text(&big, x + 20, GRID_Y + 70, TEXT, right ? ">" : "<");
 }
 
 void ui_draw(const Ui *ui, uint32_t *px, int stride) {
@@ -296,10 +342,10 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 			s = e ? e + 1 : s + strlen(s);
 		}
 	} else {
-		for (int i = 0; i < VC_PARTS; i++) {
-			int x = 32 + i * TAB_W, set = ui->on[i];
+		for (int i = 0; i < PARTS; i++) {
+			int x = 32 + i * TAB_W, set = i < VC_PARTS ? ui->on[i] : ui->choice[i - P_CORNER] != CHOICE_SONY;
 			rect(x, TAB_Y, TAB_W - 6, TAB_H, i == ui->part ? 0x4A5470 : PANEL);
-			if (set)
+			if (i < VC_PARTS && set)
 				rect(x, TAB_Y + TAB_H - 4, TAB_W - 6, 4, ui->colour[i]);
 			text(&small, x + 10, TAB_Y + 7, set ? TEXT : DIM, PART_NAMES[i]);
 		}
@@ -308,7 +354,7 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 
 	if (ui->mode == MAIN || ui->mode == TUNE)
 		wrap(GRID_X, 116, 500, DIM, PART_HELP[ui->part]);
-	if (ui->mode == MAIN) {
+	if (ui->mode == MAIN && ui->part < VC_PARTS) {
 		text(&small, GRID_X, 144, ui->on[ui->part] ? TEXT : WARN,
 		     ui->on[ui->part] ? "D-pad or touch: pick a colour.  L / R: next part." : "Now: Sony's colour. Pick one to change it.");
 		for (int i = 0; i < PALETTE_N; i++) {
@@ -317,6 +363,25 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 				rect(x, y, CELL - 4, CELL - 4, PALETTE[i] == 0xFFFFFF ? PINK : 0xFFFFFF);
 			rect(x + 4, y + 4, CELL - 12, CELL - 12, PALETTE[i]);
 		}
+	} else if (ui->mode == MAIN) {
+		int k = ui->part - P_CORNER, c = ui->choice[k];
+		text(&small, GRID_X, 144, TEXT, "Left / Right: choose a picture.  L / R: next part.");
+		arrow(GRID_X, 0);
+		arrow(GRID_X + 7 * CELL, 1);
+		rect(GRID_X + 70, GRID_Y, 340, 176, PANEL);
+		if (c != CHOICE_SONY && !ui->bad[k])
+			picture(ui->thumb[k], GRID_X + 192, GRID_Y + 12, THUMB);
+		if (c == CHOICE_SONY)
+			snprintf(b, sizeof(b), "Sony's own");
+		else if (c == CHOICE_OURS)
+			snprintf(b, sizeof(b), "%s", k ? "Plum the kitten" : "Heart, in the battery's colour");
+		else {
+			const char *name = strrchr(ui->file[c - CHOICE_FILE], '/');
+			snprintf(b, sizeof(b), "%d of %d: %.24s", c - CHOICE_FILE + 1, ui->files, name ? name + 1 : ui->file[c - CHOICE_FILE]);
+		}
+		text(&small, GRID_X + 82, GRID_Y + 118, TEXT, b);
+		text(&small, GRID_X + 82, GRID_Y + 144, ui->bad[k] ? WARN : DIM,
+		     ui->bad[k] ? "This picture can't be used." : ui->files ? "Your own pictures come after ours." : "No pictures of yours found yet.");
 	} else if (ui->mode == TUNE) {
 		static const char *const NAME[] = {"R", "G", "B"};
 		text(&small, GRID_X, 144, TEXT, "Up/Down: choose a bar.  Left/Right: change it.");
@@ -331,12 +396,12 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 		}
 	} else if (ui->mode == CONFIRM) {
 		wrap(GRID_X, 124, 480, TEXT,
-		     "Put everything back to normal?\n \nThis removes the plugin, your saved colours and the "
-		     "lines this app added to the plugin list. Other plugins stay.");
+		     "Put everything back to normal?\n \nThis removes the plugin, your saved colours and pictures' copies, and the "
+		     "lines this app added to the plugin list. Your own pictures and other plugins stay.");
 	} else if (ui->mode == ASK) {
-		wrap(GRID_X, 124, 480, TEXT,
-		     "The home screen came through the test.\n \nDo the clock and icons look right? If you keep them, they come "
-		     "back each time you run your hack. If you don't, they go back to Sony's.");
+		int y = wrap(GRID_X, 124, 480, TEXT, "These came through the test:\n ");
+		y = wrap(GRID_X, y, 480, GOOD, ui->asked);
+		wrap(GRID_X, y, 480, TEXT, " \nDo they look right? If you keep them, they come back each time you run your hack.");
 	}
 	if (ui->mode != REPORT) {
 		rect(32, 366, 896, 110, PANEL);

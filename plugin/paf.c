@@ -15,6 +15,7 @@ struct PafFunction paf[F_COUNT] = {
 	{LIB_GRAPHICS, 0x29FC820B, 0}, /* Surface::AddRef */
 	{LIB_GRAPHICS, 0xCDE30B64, 0}, /* gutil::GetDefaultSurfacePool */
 	{LIB_STDC, 0xFC5CD359, 0},     /* operator new */
+	{LIB_WIDGET, 0xC93254D2, 0},   /* Button::SetTexture */
 };
 
 /* ---- log ---- */
@@ -28,6 +29,8 @@ void log_open(const char *path) {
 	if (fd >= 0)
 		sceIoClose(fd);
 }
+
+void log_keep(const char *path) { log_path = path; }
 
 void log_line(const char *fmt, ...) {
 	char line[192];
@@ -105,6 +108,10 @@ int paf_find(void) {
 	SceKernelModuleInfo mi;
 	for (int i = 0; i < F_COUNT; i++) {
 		int rc = taiGetModuleExportFunc("ScePaf", paf[i].lib, paf[i].nid, &paf[i].fn);
+		if (i == F_BUTTON_TEXTURE && (rc < 0 || !paf[i].fn)) { /* only the corner icon needs it */
+			paf[i].fn = 0;
+			continue;
+		}
 		if (rc < 0 || !paf[i].fn) {
 			log_line("STOPPED: function %d not found (0x%08X)", i, rc);
 			return 0;

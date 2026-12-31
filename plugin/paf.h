@@ -21,7 +21,7 @@
 #define LIB_STDC 0xA7D28DAE
 
 enum { F_FIND, F_REGISTER, F_GET_CHILD, F_SET_COLOR, F_SET_TEXTURE, F_PLANE_TYPE,
-       F_SURFACE, F_COPY, F_ADD_REF, F_POOL, F_NEW, F_COUNT };
+       F_SURFACE, F_COPY, F_ADD_REF, F_POOL, F_NEW, F_BUTTON_TEXTURE, F_COUNT };
 extern struct PafFunction { uint32_t lib, nid; uintptr_t fn; } paf[F_COUNT];
 
 typedef void *(*FindFn)(const char *);
@@ -62,7 +62,8 @@ void *make_texture(const uint32_t *px, int w, int h); /* 0xAABBGGRR; NULL if it 
 uint32_t widget_rgb(const void *w);                   /* 0xRRGGBB */
 void set_colour(void *w, uint32_t rgb, float alpha);  /* at once */
 
-void log_open(const char *path);
+void log_open(const char *path); /* empty */
+void log_keep(const char *path); /* going on where it ended */
 void log_line(const char *fmt, ...);
 int read_file(const char *path, char *buf, int cap);
 int guard_read(const char *path);

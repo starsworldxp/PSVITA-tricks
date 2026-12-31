@@ -1,5 +1,6 @@
 /* A pretend home screen for plugin/home.c, run as real ARM code by tests/run_home.py. */
 #include "../plugin/paf.h"
+#include <psp2/io/dirent.h>
 #include <psp2/kernel/processmgr.h>
 #include <stdarg.h>
 
@@ -41,11 +42,12 @@ int sceClibVsnprintf(char *d, SceSize n, const char *f, va_list ap) { /* just %s
 int sceClibSnprintf(char *d, SceSize n, const char *f, ...) { va_list ap; va_start(ap, f); int r = sceClibVsnprintf(d, n, f, ap); va_end(ap); return r; }
 
 /* ---- files ---- */
-static char file_name[12][80], file_data[12][60000];
-static int file_size[12], file_time[12], at[12];
+#define FILES 26
+static char file_name[FILES][80], file_data[FILES][60000];
+static int file_size[FILES], file_time[FILES], at[FILES];
 static char last_open[200];
 static int read_only;
-static int find(const char *p) { for (int i = 0; i < 12; i++) if (!sceClibStrcmp(file_name[i], p)) return i; return -1; }
+static int find(const char *p) { for (int i = 0; i < FILES; i++) if (!sceClibStrcmp(file_name[i], p)) return i; return -1; }
 static int put(const char *p, const char *s, int n) {
 	int i = find(p);
 	if (i < 0) i = find("");
@@ -71,6 +73,21 @@ int sceIoClose(SceUID f) { (void)f; return 0; }
 SceSSize sceIoRead(SceUID f, void *b, SceSize n) { int i = f - 1, left = file_size[i] - at[i]; if ((int)n > left) n = (SceSize)left; sceClibMemcpy(b, file_data[i] + at[i], n); at[i] += (int)n; return (SceSSize)n; }
 SceSSize sceIoWrite(SceUID f, const void *b, SceSize n) { int i = f - 1; sceClibMemcpy(file_data[i] + at[i], b, n); at[i] += (int)n; file_size[i] = at[i]; file_time[i]++; return (SceSSize)n; }
 int sceIoGetstat(const char *p, SceIoStat *st) { int i = find(p); sceClibMemcpy(last_open, p, (SceSize)len(p) + 1); if (i < 0) return -1; st->st_size = file_size[i]; st->st_mtime.microsecond = (unsigned)file_time[i]; return 0; }
+
+int sceIoMkdir(const char *p, SceMode m) { (void)p; (void)m; return 0; }
+/* One folder, Sony's, with two pictures and something else. */
+#define SONYS "vs0:app/NPXS10015/sce_sys/livearea/contents"
+static int entry = -1;
+SceUID sceIoDopen(const char *p) { if (sceClibStrcmp(p, SONYS)) return -1; entry = 0; return 50; }
+int sceIoDclose(SceUID d) { CHECK(d == 50 && entry >= 0); entry = -1; return 0; }
+int sceIoDread(SceUID d, SceIoDirent *e) {
+	static const char *const N[] = {"bg0.png", "template.xml", "default_gate.png"};
+	CHECK(d == 50 && entry >= 0);
+	if (entry == 3) return 0;
+	sceClibMemcpy(e->d_name, N[entry], (SceSize)len(N[entry]) + 1);
+	entry++;
+	return 1;
+}
 
 /* ---- the system and taiHEN ---- */
 static SceInt64 clock_now;
@@ -123,11 +140,21 @@ SONY static int f_colour(W *w, const float *c, void *t, int type, int m, float d
 	painted++;
 	return 0;
 }
-static int never(void) { CHECK(!"a texture made or set in the home screen"); return 0; }
+static uint32_t heap[24][256] __attribute__((aligned(16)));
+static int made, refs, textured, pool;
+static void *button_texture;
+static void *f_new(uint32_t n) { CHECK(n <= sizeof(heap[0]) && made < 24); return heap[made++]; }
+static void *f_pool(void) { return &pool; }
+static void *f_surface(void *s, void *p, int w, int h, int a, int b, int c, int d, int e) { CHECK(p == &pool && w % 8 == 0 && h > 0 && a == 4 && b == 1 && c == 1 && d == 1 && !e); return s; }
+static int f_copy(void *s, int l, const void *px, int o, int stride, int f) { (void)s; (void)px; CHECK(!l && o == 1 && stride % 32 == 0 && !f); return 0; }
+static int f_ref(void *s) { CHECK(s != 0); return ++refs; }
+static int f_button(void *w, void *const *s, int obj, uint32_t i) { CHECK(w == &button && !obj && !i); button_texture = *s; textured++; return 0; }
+static int never(void) { CHECK(!"a function that isn't meant to be used"); return 0; }
 int taiGetModuleExportFunc(const char *m, uint32_t lib, uint32_t nid, uintptr_t *fn) {
 	(void)m; (void)lib;
 	void *f = nid == 0x004D98CC ? (void *)f_find : nid == 0x6735B503 ? (void *)f_register : nid == 0xB8CA08DA ? (void *)f_child :
-	          nid == 0x627CDA4E ? (void *)f_colour : (void *)never;
+	          nid == 0x627CDA4E ? (void *)f_colour : nid == 0xFC5CD359 ? (void *)f_new : nid == 0xCDE30B64 ? (void *)f_pool :
+	          nid == 0x7C8B2A63 ? (void *)f_surface : nid == 0xE57728C4 ? (void *)f_copy : nid == 0x29FC820B ? (void *)f_ref : nid == 0xC93254D2 ? (void *)f_button : (void *)never;
 	*fn = (uintptr_t)f;
 	return 0;
 }
@@ -148,16 +175,58 @@ static int near(uint32_t a, uint32_t b) {
 }
 static void run(int seconds) { for (int i = 0; i < seconds * 60; i++) { clock_now += 16667; if (callback) callback(0); } }
 static void save(const char *s) { put(VC_CONFIG, s, len(s)); }
-static char state(void) { int i = find(VC_HOME_STATE); return i < 0 ? 0 : file_data[i][0]; }
+static char state(const char *p) { int i = find(p); return i < 0 ? '-' : file_data[i][0]; }
+static void states(const char *s) { for (int p = 0; p < HP_COUNT; p++) if (s[p] == '-') gone(VC_HOME_FILES[p]); else put(VC_HOME_FILES[p], s + p, 1); }
+static int is(const char *s) { for (int p = 0; p < HP_COUNT; p++) if (state(VC_HOME_FILES[p]) != s[p]) return 0; return 1; }
 
 typedef void *(*TextureHook)(void **, void *, const void *);
+typedef SceUID (*OpenHook)(const char *, int, SceMode);
+typedef SceUID (*AsyncHook)(const char *, int, SceMode, void *);
+static TextureHook texture;
+static void *battery_picture(void) {
+	uint32_t id[4] = {0, 0, 0, 0x9E9CFCAB};
+	void *got = 0;
+	CHECK(texture(&got, plugin, id) == &got);
+	return got;
+}
+/* Nothing of a part may show before it is off on the card. */
+static int bar_pink(void) { return near(RGB(root), 0xEABEF3); }
+static int icons_pink(void) { return near(RGB(clock), 0xE538B1); }
+static void one_at_a_time(void) {
+	int off = 0;
+	for (int p = 0; p < HP_COUNT; p++) off += state(VC_HOME_FILES[p]) == VC_OFF;
+	CHECK(off <= 1);
+	if (state(VC_HOME_FILES[HP_ICONS]) == VC_TRY) CHECK(!icons_pink());
+	if (state(VC_HOME_FILES[HP_BAR]) == VC_TRY) CHECK(!bar_pink());
+	if (state(VC_HOME_FILES[HP_BATTERY]) == VC_TRY) CHECK(battery_picture() == &sony_texture);
+	if (state(VC_HOME_FILES[HP_COPY]) == VC_TRY) CHECK(entry < 0 && find(VC_SONY "/bg0.png") < 0);
+	if (state(VC_HOME_FILES[HP_CORNER]) == VC_TRY) CHECK(!button_texture);
+}
 
-/* how: T or K as the app writes them, or a letter it must not start on; X is a card that can't be written */
+#define BG SONYS "/bg0.png"
+static void page_checks(void) {
+	OpenHook open = (OpenHook)hooked("ScePaf", 0x6C60AC61);
+	AsyncHook async = (AsyncHook)hooked("ScePaf", 0x6A7EA9FD);
+	CHECK(open && async && hooked("ScePaf", 0xBCA5B623) && hooked("SceShell", 0x6C60AC61));
+	if (!open || !async) return;
+	CHECK(async(BG, 0x10001, 0, 0) == 77 && !sceClibStrcmp(last_open, VC_LIVE "/bg0.png"));
+	open(BG, SCE_O_RDONLY, 0);
+	CHECK(!sceClibStrcmp(last_open, VC_LIVE "/bg0.png"));
+	open(SONYS "/template.xml", SCE_O_RDONLY, 0); /* no copy: Sony's */
+	CHECK(!sceClibStrcmp(last_open, SONYS "/template.xml"));
+	open("vs0:app/NPXS10014/sce_sys/livearea/contents/bg0.png", SCE_O_RDONLY, 0); /* another app's */
+	CHECK(!sceClibStrcmp(last_open, "vs0:app/NPXS10014/sce_sys/livearea/contents/bg0.png"));
+	open(BG, SCE_O_WRONLY, 0); /* never for writing */
+	CHECK(!sceClibStrcmp(last_open, BG));
+}
+
+/* T: everything is new. K: everything is kept. Letters after those: starts it must
+ * handle on its own; X is a card that can't be written. */
 int test_main(int how) {
 	uint32_t id[4] = {0, 0, 0, 0x12345678};
 	void *got = 0;
-	char c = (char)how;
 	page.w[W_ID / 4] = 0xFFD7E3F0;
+	page.w[0] = root.w[0] = button.w[0] = 0x81000000; /* a function table inside ScePaf */
 	add(&page, &root, 0x3A375CEF, 1, 0.6f);
 	add(&root, &wifi_group, 0x6B85F455, 1, 0);
 	add(&wifi_group, &wifi, 0x814605C6, 0.965f, 1);
@@ -174,55 +243,116 @@ int test_main(int how) {
 	pages[0] = (uint32_t)&page;
 	plugin[PLUGIN_PAGES / 4] = (uint32_t)pages;
 	plugin[PLUGIN_PAGES / 4 + 1] = 1;
-	save("settings=E647B6\nicons=E538B1\nsaved=1\n");
-	if (how != '-')
-		put(VC_HOME_STATE, &c, 1);
+	save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=1\n");
+	put(VC_CORNER, 0, VC_CORNER_W * VC_CORNER_H * 4);
+	put(VC_CELLS, 0, VC_CELL_W * VC_CELL_H * VC_CELL_N * 4);
+	put(BG, "SONY", 4);
+	put(SONYS "/default_gate.png", "GATE", 4);
 
-	if (how != 'T' && how != 'K') {
-		read_only = how == 'X';
-		if (how == 'X')
-			file_data[find(VC_HOME_STATE)][0] = 'T';
-		CHECK(home_start() == 0 && hooks_n == 0);
+	if (how == 'F') { /* the last start froze on the battery: that one off, the new ones wait, the kept ones go on */
+		states("KK0TTT");
+		put(VC_BOOT, "0", 1);
+		CHECK(home_start() == 1 && is("KKFPPP") && state(VC_BOOT) == '1');
+		texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
+		battery_picture();
+		run(100);
+		CHECK(icons_pink() && bar_pink() && battery_picture() == &sony_texture && !button_texture && !made && hooks_n == 1);
+		CHECK(is("KKFPPP") && state(VC_BOOT) == '0' && find(VC_SONY "/bg0.png") < 0);
+		states("KKTTPT"); /* saved again */
+		save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=2\n");
+		run(8);
+		CHECK(is("KK0TPT") && battery_picture() == heap[2]);
 		goto end;
 	}
-	CHECK(home_start() == 1);
-	CHECK(state() == VC_HOME_OFF); /* off before anything is hooked or changed */
-	CHECK(hooks_n == 1); /* and one hook only */
-	TextureHook texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
-	CHECK(texture != 0);
+	if (how == 'B') { /* a kept part freezes the start, twice in a row */
+		states("KKKKKK");
+		CHECK(home_start() == 1 && state(VC_BOOT) == '1');
+		CHECK(home_start() == 1 && state(VC_BOOT) == '2');
+		hooks_n = 0;
+		CHECK(home_start() == 0 && !hooks_n && is("KKKKKK"));
+		goto end;
+	}
+	if (how == '-' || how == 'P') { /* nothing wanted, or only what waits */
+		states(how == 'P' ? "PFP-P-" : "------");
+		CHECK(home_start() == 0 && !hooks_n && state(VC_BOOT) == '-');
+		goto end;
+	}
+	if (how == 'X') {
+		states("TTTTTT");
+		put(VC_BOOT, "0", 1);
+		read_only = 1;
+		CHECK(home_start() == 0 && !hooks_n);
+		goto end;
+	}
+	if (how == 'K') {
+		put(VC_LIVE "/bg0.png", "PINK", 4);
+		states("KKKKKK");
+	} else
+		states("TTTTT-");
+	CHECK(home_start() == 1 && hooks_n == 1); /* one hook, and nothing else yet */
+	texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
 	CHECK(texture(&got, plugin, id) == &got && got == &sony_texture && !callback);
-	id[3] = 0x9E9CFCAB;
-	got = 0;
-	CHECK(texture(&got, plugin, id) == &got && got == &sony_texture && callback); /* starts; the battery stays Sony's */
+	CHECK(battery_picture() == &sony_texture && callback);
 	run(14);
-	CHECK(!painted && state() == VC_HOME_OFF); /* hands off at first */
-	run(3);
-	CHECK(near(RGB(clock), 0xE538B1) && near(RGB(wifi), 0xE538B1) && near(RGB(house), 0xE538B1));
-	CHECK(ALPHA(clock) == 1 && ALPHA(house) == 0.8f);
-	CHECK(painted == 3); /* each of the three once: not again and again */
-	CHECK(RGB(root) == 0xFFFFFF && ALPHA(root) == 0.6f && ALPHA(wifi_group) == 0 && ALPHA(status) == 0 && ALPHA(app_icon) == 0);
-	CHECK(ALPHA(dots) == 0 && near(RGB(battery), 0xF6F6F6) && RGB(fill) == 0xFFFFFF && RGB(button) == 0xFFFFFF && near(RGB(wifi_in), 0xF6F6F6));
-	run(20);
-	CHECK(painted == 3 && state() == VC_HOME_OFF); /* frozen before now: it stays off */
+	CHECK(!painted && !made && hooks_n == 1); /* hands off at first */
+	if (how == 'K') {
+		run(3);
+		CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && button_texture == heap[5] && made == 6);
+		CHECK(near(RGB(wifi), 0xE538B1) && near(RGB(house), 0xE538B1) && ALPHA(house) == 0.8f && ALPHA(root) == 0.6f && painted == 4);
+		page_checks();
+		run(60);
+		CHECK(is("KKKKKK") && state(VC_BOOT) == '0' && made == 6 && painted == 4 && find(VC_SONY "/bg0.png") < 0);
+		float grey[4] = {1, 1, 1, 1};
+		colour_core(&clock, grey); /* Sony sets it again */
+		run(1);
+		CHECK(icons_pink() && painted == 5);
+		int before = refs;
+		battery_picture();
+		CHECK(refs == before + 1); /* one count for the one who asked */
+		states("K----K");
+		save("icons=00FF00\nsaved=2\n"); /* changed in the app: seen without a restart */
+		run(4);
+		CHECK(near(RGB(clock), 0x00FF00) && RGB(root) == 0xFFFFFF && ALPHA(root) == 0.6f && battery_picture() == &sony_texture);
+		int t = textured;
+		states("------");
+		gone(VC_CONFIG); /* back to normal */
+		run(4);
+		CHECK(RGB(clock) == 0xFFFFFF && near(RGB(house), 0xF6F6F6) && near(RGB(wifi), 0xF6F6F6) && ALPHA(house) == 0.8f && textured == t);
+		((OpenHook)hooked("ScePaf", 0x6C60AC61))(BG, SCE_O_RDONLY, 0);
+		CHECK(!sceClibStrcmp(last_open, BG));
+		int p = painted;
+		run(4);
+		CHECK(painted == p);
+		goto end;
+	}
 	run(15);
-	CHECK(state() == (how == 'T' ? VC_HOME_WORKED : VC_HOME_KEEP));
-	c = VC_HOME_KEEP;
-	put(VC_HOME_STATE, &c, 1); /* the person: keep it */
-	run(60);
-	CHECK(state() == VC_HOME_KEEP);
+	CHECK(!painted && !made && state(VC_BOOT) == '1' && is("TTTTT-"));
+	for (int i = 0; i < 400; i++) { /* a quarter of a second at a time */
+		clock_now += 16667 * 15 - 1;
+		for (int k = 0; k < 15; k++) callback(0);
+		one_at_a_time();
+	}
+	CHECK(is("WWWKW-") && state(VC_BOOT) == '0' && state(VC_SONY_DONE) == '2');
+	CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && button_texture == heap[5] && made == 6 && hooks_n == 1);
+	CHECK(RGB(battery) != 0xE538B1 && RGB(fill) == 0xFFFFFF && RGB(button) == 0xFFFFFF && ALPHA(dots) == 0 && ALPHA(status) == 0);
+	int c = find(VC_SONY "/bg0.png"), g = find(VC_SONY "/default_gate.png");
+	CHECK(c >= 0 && g >= 0 && file_size[c] == 4 && !sceClibStrncmp(file_data[c], "SONY", 4) && !sceClibStrncmp(file_data[g], "GATE", 4));
+	CHECK(find(VC_SONY "/template.xml") < 0 && !sceClibStrncmp(file_data[find(BG)], "SONY", 4));
 
-	float grey[4] = {1, 1, 1, 1};
-	colour_core(&clock, grey); /* Sony sets it again */
-	run(1);
-	CHECK(near(RGB(clock), 0xE538B1) && painted == 4);
-	save("icons=00FF00\nsaved=2\n"); /* changed in the app: seen without a restart */
-	run(4);
-	CHECK(near(RGB(clock), 0x00FF00) && painted == 7);
-	gone(VC_CONFIG); /* back to normal */
-	run(4);
-	CHECK(near(RGB(clock), 0xFFFFFF) && near(RGB(house), 0xF6F6F6) && near(RGB(wifi), 0xF6F6F6) && ALPHA(house) == 0.8f && painted == 10);
-	run(4);
-	CHECK(painted == 10);
+	put(VC_LIVE "/bg0.png", "PINK", 4); /* the app: the rest kept, now the page */
+	states("KKKKKT");
+	save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=3\n");
+	run(5);
+	CHECK(is("KKKKK0"));
+	run(20);
+	CHECK(is("KKKKKT")); /* not opened yet: nothing to tell */
+	page_checks();
+	CHECK(is("KKKKK0")); /* off again while it opens for the first time */
+	run(14);
+	CHECK(is("KKKKKW"));
+	page_checks();
+	run(30);
+	CHECK(is("KKKKKW"));
 end:
 	num(checks);
 	out(" checks, ");

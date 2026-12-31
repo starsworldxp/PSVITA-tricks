@@ -1,13 +1,13 @@
 # PSVITA-tricks: Vita Colours
 
-An app for a hacked PS Vita that recolours the **Settings** app and, as a test, the **clock and small icons** in the bar
-at the top. Made for firmware 3.74.
+An app for a hacked PS Vita that recolours the **Settings** app and its page on the home screen, the **clock and small
+icons**, the **bar** at the top, the **battery**, and swaps the **corner icon** and the picture beside **User's Guide** for
+ours or your own. Made for firmware 3.74.
 
-**Status: version 0.3.** The Settings app colour is confirmed on a real Vita (3.74). The clock colour is not yet.
+**Status: version 0.4.** The Settings app, clock and icons are confirmed on a real Vita (3.74). The rest is new: the app
+tries those parts one at a time and switches off one that freezes. The passcode screen is planned.
 
-**Don't use version 0.2:** it froze a real Vita's home screen. The top bar's colour, battery, corner icon, Settings' page on
-the home screen and own pictures were in it. They are out for now and are meant to come back one at a time. The passcode
-screen is planned after that.
+**Don't use version 0.2:** it froze a real Vita's home screen.
 
 ## Install or update
 
@@ -18,14 +18,22 @@ screen is planned after that.
 3. Open **Vita Colours**. **L / R** choose the part, the D-pad the colour. **X** saves.
 4. Turn the Vita fully off, turn it on, and run your hack again.
 
-## The clock's test
+## How new parts are tried
 
-The clock colour runs once, as a test. It switches itself off before it starts, so if the home screen freezes it is already
-off the next time.
+1. After running your hack, wait two minutes on the home screen. Nothing happens for 30 seconds, then one new part starts
+   about every 12 seconds. Each is switched off on the card before it starts.
+2. Open Vita Colours. It asks whether to keep the parts that came through. Only those come back after a restart.
+3. If you chose a Settings colour, the app then says when to open Settings' page on the home screen. That page is last, as
+   its pictures have to be copied and recoloured first.
 
-1. After running your hack, wait a minute on the home screen. The colour appears after about 15 seconds.
-2. Open Vita Colours. If the test went well, it asks whether to keep the colour. Only if you say yes does it come back
-   after the next restart.
+If the home screen freezes, hold power for 30 seconds, turn it on and run the hack again. The part that froze is off, and
+nothing else new is tried until you press **X** in the app again. If two starts in a row don't last half a minute, everything
+on the home screen stays off.
+
+## Your own pictures
+
+Save a PNG or JPEG in the Vita's browser, or copy it to `ux0:data/VitaColours`. It then appears under **Corner icon** and
+**Guide icon** in the app, after ours.
 
 ## Undo
 
@@ -42,10 +50,11 @@ If something doesn't change, press **START** in the app for the log. It is also 
 
 ## What it changes
 
-- No Sony system file (`vs0:`, `os0:` and so on) is written to. Colours exist only in memory.
+- No Sony system file (`vs0:`, `os0:` and so on) is written to. Settings' pictures are only read; the recoloured ones
+  are copies in `ur0:data/vitacolours`.
 - It adds `ur0:tai/vitacolours.suprx`, the folder `ur0:data/vitacolours`, and that plugin's line under `*NPXS10015` and
-  `*NPXS10016` (Settings) in taiHEN's `config.txt`, the list of plugins. With a clock colour, also under `*main` (the home
-  screen). "Undo all" removes the plugin, its lines and the saved choices. It leaves the backup and the logs.
+  `*NPXS10016` (Settings) in taiHEN's `config.txt`, the list of plugins. With anything on the home screen, also under
+  `*main`. "Undo all" removes the plugin, its lines and the saved choices. It leaves the backup and the logs.
 
 ## Thanks
 
@@ -54,5 +63,5 @@ How Sony's interface works comes from [ScePaf-RE](https://github.com/GrapheneCt/
 [Engram](https://github.com/chazzarchibald-ops/engram-vita), [psp2](https://github.com/shoui520/psp2),
 [VitaForge](https://github.com/josephinoo/vitaForge) and
 [Start Screen Plus](https://github.com/rodingley/startscreenplus_vita); no code was copied from them. Built with
-[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). The picture
-code that is out for now uses [stb](https://github.com/nothings/stb).
+[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). Pictures are
+read and written with [stb](https://github.com/nothings/stb).

@@ -1,84 +1,151 @@
 /*
- * Vita Colours in the home screen (SceShell): the clock and the small icons
- * beside it, and nothing else.
+ * Vita Colours in the home screen (SceShell): the status bar's text and icons,
+ * its background, the battery, the icon in the corner, and the pictures on
+ * Settings' page.
  *
- * Version 0.2 did much more here and froze a real Vita, so this half now:
- * - switches itself off, on the card, before it does anything. Only after half
- *   a minute without trouble is it marked as having worked, and only when the
- *   person says so in the app does it start again after a restart;
- * - leaves the home screen alone for its first 15 seconds;
- * - sets the colour of six known widgets, never a texture, never a file.
+ * Version 0.2 froze a real Vita here; 0.3 did only the icons and worked. So:
+ * - the home screen is left alone for its first 15 seconds;
+ * - each part is new until it has been tried. Parts are tried one after the
+ *   other, and each is switched off on the card before it starts, so if one
+ *   freezes the home screen it is off at the next start and nothing else new
+ *   is tried until the person saves again;
+ * - a start that doesn't last counts, and after two in a row nothing runs.
+ *
+ * Colours are set on Sony's own widgets, in memory. For the pictures, opening
+ * one of Settings' page is answered with the recoloured copy, if there is one:
+ * Sony's file is only read.
  *
  * The parts of the status bar were learned from shoui520/psp2.
  */
 #include "paf.h"
 
+#include <psp2/io/dirent.h>
 #include <psp2/kernel/processmgr.h>
 
 #define NID_GET_TEXTURE 0x38FFFE8E /* Plugin::GetTexture(IDParam const &) */
 #define ID_PARAM_HASH 12
+#define LIB_KERNEL 0xCAE9ACE6
 
 #define PAGE_INFOBAR 0xFFD7E3F0u
 #define INFORMATION_BAR 0x3A375CEFu
 #define GROUP_PAGES 0x89588FB3u /* the house, then a small icon for each open app */
+#define GROUP_CORNER 0x5BA2D706u
+#define CORNER_BUTTON 0x718CB7FFu
 /* The battery's pictures, empty to full: the home screen asks for one every few
  * seconds on its drawing thread, which is where this starts. */
-static const uint32_t CELLS[5] = {0x78600544, 0x4A8AE255, 0x9E9CFCAB, 0xF85F0B80, 0x56E72F16};
+static const uint32_t CELLS[VC_CELL_N] = {0x78600544, 0x4A8AE255, 0x9E9CFCAB, 0xF85F0B80, 0x56E72F16};
 /* clock, Wi-Fi, network kind, the unnamed one beside it, flight mode, sound */
 static const uint32_t ICONS[] = {0x89FFAD08, 0x814605C6, 0x75180C2C, 0x78317AF1, 0xC6F5E77C, 0x7E23DC95};
 #define ICONS_N (sizeof(ICONS) / sizeof(ICONS[0]))
 
 #define SECOND 1000000
-#define WAIT (15 * SECOND)
-#define TEST (30 * SECOND) /* from the first colour on */
+#define WAIT (15 * SECOND)   /* hands off */
+#define SETTLE (30 * SECOND) /* the start has lasted; now anything new */
+#define TRIAL (12 * SECOND)  /* the battery is asked for every 2.5 seconds */
 
-static int icons_on, stopped, layout_good, started, confirmed;
-static uint32_t icons; /* 0xRRGGBB */
-static SceInt64 began, painted_at;
+static int stopped, layout_good, started, frames;
+static SceInt64 began, now;
 static SceIoStat loaded, last_seen;
 
 /* ---- on, off, worked ---- */
 
-static char state_read(void) {
+static char state_read(const char *path) {
 	char b[4];
-	return read_file(VC_HOME_STATE, b, sizeof(b)) == 1 ? b[0] : 0;
+	return read_file(path, b, sizeof(b)) == 1 ? b[0] : 0;
 }
 
-static int state_write(char c) {
-	SceUID fd = sceIoOpen(VC_HOME_STATE, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+static int state_write(const char *path, char c) {
+	SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
 	if (fd < 0)
 		return 0;
 	int ok = sceIoWrite(fd, &c, 1) == 1;
 	ok &= sceIoClose(fd) >= 0;
 	sceIoSync("ur0:", 0); /* before a power cut can lose it */
-	return ok && state_read() == c;
+	return ok && state_read(path) == c;
 }
 
-/* ---- the choice ---- */
+static const char *const PART[HP_COUNT] = {"icons", "bar", "battery", "copy", "corner", "page"};
+static char want[HP_COUNT];           /* the states, as last read */
+static volatile int on[HP_COUNT];     /* the parts running now */
 
-static void load_choice(void) {
+/* ---- the choices ---- */
+
+static uint32_t icons, bar;             /* 0xRRGGBB */
+static int have_icons, have_bar;
+static void *cells[VC_CELL_N], *corner; /* textures, or NULL for Sony's */
+static int textures;
+
+static int read_pixels(SceUID fd, int w, int h, void **texture) {
+	static uint32_t px[VC_CORNER_W * VC_CORNER_H];
+	int size = w * h * 4;
+	/* Textures are never given back, so only so many until the next restart. */
+	if (textures > 90 || sceIoRead(fd, px, size) != size)
+		return 0;
+	textures++;
+	*texture = make_texture(px, w, h);
+	return *texture != NULL;
+}
+
+static void load_battery(void) {
+	void *t[VC_CELL_N] = {0};
+	SceUID fd = sceIoOpen(VC_CELLS, SCE_O_RDONLY, 0);
+	int all = fd >= 0;
+	for (int i = 0; i < VC_CELL_N && all; i++)
+		all = read_pixels(fd, VC_CELL_W, VC_CELL_H, &t[i]);
+	if (fd >= 0)
+		sceIoClose(fd);
+	for (int i = 0; i < VC_CELL_N; i++)
+		cells[i] = all ? t[i] : NULL;
+}
+
+static void load_corner(void) {
+	SceUID fd = sceIoOpen(VC_CORNER, SCE_O_RDONLY, 0);
+	void *t = NULL;
+	if (fd >= 0) {
+		read_pixels(fd, VC_CORNER_W, VC_CORNER_H, &t);
+		sceIoClose(fd);
+	}
+	corner = t;
+}
+
+static void load_choices(void) {
 	char cfg[1024];
-	icons_on = read_file(VC_CONFIG, cfg, sizeof(cfg)) > 0 && vc_colour(cfg, VC_ICONS, &icons);
-	log_line("icons %d %06X", icons_on, (unsigned)icons);
+	int have = read_file(VC_CONFIG, cfg, sizeof(cfg)) > 0;
+	have_icons = have && vc_colour(cfg, VC_ICONS, &icons);
+	have_bar = have && vc_colour(cfg, VC_BAR, &bar);
+	for (int p = 0; p < HP_COUNT; p++) {
+		want[p] = have ? state_read(VC_HOME_FILES[p]) : 0;
+		if (!want[p])
+			on[p] = 0;
+	}
+	if (on[HP_BATTERY])
+		load_battery();
+	if (on[HP_CORNER])
+		load_corner();
+	char w[HP_COUNT + 1];
+	for (int p = 0; p < HP_COUNT; p++)
+		w[p] = want[p] ? want[p] : '-';
+	w[HP_COUNT] = 0;
+	log_line("choices %s: icons %06X, bar %06X", w, have_icons ? (unsigned)icons : 0, have_bar ? (unsigned)bar : 0);
 }
 
 /* The app saves settings.cfg last. Read once it has been the same for two looks. */
-static void watch_choice(void) {
-	SceIoStat now;
-	sceClibMemset(&now, 0, sizeof(now));
-	if (sceIoGetstat(VC_CONFIG, &now) < 0)
-		sceClibMemset(&now, 0, sizeof(now));
+static void watch_choices(void) {
+	SceIoStat st;
+	sceClibMemset(&st, 0, sizeof(st));
+	if (sceIoGetstat(VC_CONFIG, &st) < 0)
+		sceClibMemset(&st, 0, sizeof(st));
 #define SAME(a, b) ((a).st_size == (b).st_size && !sceClibMemcmp(&(a).st_mtime, &(b).st_mtime, sizeof((a).st_mtime)))
-	if (SAME(now, last_seen) && !SAME(now, loaded)) {
-		loaded = now;
-		load_choice();
+	if (SAME(st, last_seen) && !SAME(st, loaded)) {
+		loaded = st;
+		load_choices();
 	}
-	last_seen = now;
+	last_seen = st;
 }
 
 /* ---- the status bar ---- */
 
-static struct { uint32_t id, rgb; } sony[ICONS_N + 1]; /* their colours before */
+static struct { uint32_t id, rgb; } sony[ICONS_N + 2]; /* their colours before */
 static unsigned sony_n;
 
 static int apart(uint32_t a, uint32_t b) {
@@ -90,8 +157,8 @@ static int apart(uint32_t a, uint32_t b) {
 	return 0;
 }
 
-static void tint(void *w) {
-	uint32_t now = widget_rgb(w), id = U32(w, W_ID), want = icons;
+static void tint(void *w, int set, uint32_t rgb) {
+	uint32_t is = widget_rgb(w), id = U32(w, W_ID);
 	float alpha = F32(w, W_ALPHA);
 	unsigned i = 0;
 	if (!(alpha > 0.02f && alpha <= 1.0f)) { /* not showing */
@@ -104,26 +171,24 @@ static void tint(void *w) {
 	}
 	while (i < sony_n && sony[i].id != id)
 		i++;
-	if (!icons_on) {
+	if (!set) {
 		if (i == sony_n)
 			return;
-		want = sony[i].rgb;
+		rgb = sony[i].rgb;
 	}
-	if (!apart(now, want))
+	if (!apart(is, rgb))
 		return;
 	int first = i == sony_n;
 	if (first) {
-		if (sony_n == ICONS_N + 1)
+		if (sony_n == ICONS_N + 2)
 			return;
 		sony[sony_n].id = id;
-		sony[sony_n++].rgb = now;
-		log_line("colouring %08X, was %06X, alpha %d", (unsigned)id, (unsigned)now, (int)(alpha * 100));
+		sony[sony_n++].rgb = is;
+		log_line("colouring %08X, was %06X, alpha %d", (unsigned)id, (unsigned)is, (int)(alpha * 100));
 	}
-	set_colour(w, want, alpha);
+	set_colour(w, rgb, alpha);
 	if (first)
 		log_line("  done, now %06X", (unsigned)widget_rgb(w));
-	if (!painted_at)
-		painted_at = sceKernelGetSystemTimeWide();
 }
 
 static void *child(void *w, int i) {
@@ -148,18 +213,32 @@ static int children(void *w) {
 }
 
 static void paint_group(void *group) {
-	int house = U32(group, W_ID) == GROUP_PAGES;
+	uint32_t id = U32(group, W_ID);
+	int set = on[HP_ICONS] && have_icons;
 	for (int i = 0, n = children(group); i < n && !stopped; i++) {
 		void *c = child(group, i);
 		if (!c)
 			return;
-		if (house) {
-			tint(c);
+		if (id == GROUP_PAGES) {
+			tint(c, set, icons);
 			return;
+		}
+		if (id == GROUP_CORNER) {
+			static int told;
+			/* Sony puts its own there now and then, so again each second. */
+			if (U32(c, W_ID) != CORNER_BUTTON || !on[HP_CORNER] || !corner || !paf[F_BUTTON_TEXTURE].fn || frames % 60 || !is_paf_widget(c))
+				continue;
+			if (!told)
+				log_line("corner: giving it the picture");
+			int rc = ((SetTextureFn)paf[F_BUTTON_TEXTURE].fn)(c, &corner, 0, 0);
+			if (!told)
+				log_line("  done, 0x%08X", (unsigned)rc);
+			told = 1;
+			continue;
 		}
 		for (unsigned k = 0; k < ICONS_N; k++)
 			if (U32(c, W_ID) == ICONS[k])
-				tint(c);
+				tint(c, set, icons);
 	}
 }
 
@@ -185,6 +264,7 @@ static void paint_bar(void) {
 				return;
 			if (U32(root, W_ID) != INFORMATION_BAR)
 				continue;
+			tint(root, on[HP_BAR] && have_bar, bar);
 			for (int k = 0, g = children(root); k < g && !stopped; k++) {
 				void *group = child(root, k);
 				if (!group)
@@ -195,44 +275,249 @@ static void paint_bar(void) {
 	}
 }
 
-/* ---- starting ---- */
+/* ---- the pictures on Settings' page: opened from our copies ---- */
 
-static int frames, trial;
+enum { H_TEXTURE, H_SYSMODULE, H_OPEN, H_ASYNC, H_STAT, H_SHELL_OPEN, H_SHELL_ASYNC, H_SHELL_STAT, H_COUNT };
+static tai_hook_ref_t refs[H_COUNT];
+static SceUID uids[H_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1};
+static volatile int page_new, page_hit; /* not yet come through; a copy has been opened */
+static SceInt64 page_hit_at;
 
-static void frame(void *arg) {
-	(void)arg;
-	SceInt64 now;
-	if (stopped || ++frames % 15 || (now = sceKernelGetSystemTimeWide()) - began < WAIT)
+static const char *swap(const char *path, char *buf, int size, int opening) {
+	static int logged;
+	SceIoStat st;
+	if (!on[HP_PAGE] || !path || !sceClibStrstr(path, "NPXS10015/") || !sceClibStrstr(path, "livearea/contents/"))
+		return path;
+	const char *name = sceClibStrrchr(path, '/') + 1;
+	if (!name[0])
+		return path;
+	sceClibSnprintf(buf, size, "%s/%s", VC_LIVE, name);
+	sceClibMemset(&st, 0, sizeof(st));
+	int there = sceIoGetstat(buf, &st) >= 0 && st.st_size > 0 && !(st.st_mode & SCE_S_IFDIR);
+	if (__atomic_fetch_add(&logged, 1, __ATOMIC_SEQ_CST) < 20)
+		log_line("%s %s: %s", opening ? "open" : "look", path, there ? "ours" : "Sony's");
+	if (!there)
+		return path;
+	if (opening && page_new && !__atomic_exchange_n(&page_hit, 1, __ATOMIC_SEQ_CST)) {
+		int ok = state_write(VC_HOME_FILES[HP_PAGE], VC_OFF);
+		page_hit_at = sceKernelGetSystemTimeWide();
+		if (!ok) {
+			on[HP_PAGE] = 0;
+			return path;
+		}
+	}
+	return buf;
+}
+
+#define OPEN_HOOK(name, h) \
+	static SceUID name(const char *path, int flags, SceMode mode) { \
+		char b[160]; \
+		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, b, sizeof(b), 1), flags, mode); \
+	}
+#define ASYNC_HOOK(name, h) \
+	static SceUID name(const char *path, int flags, SceMode mode, void *opt) { \
+		char b[160]; \
+		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, b, sizeof(b), 1), flags, mode, opt); \
+	}
+#define STAT_HOOK(name, h) \
+	static int name(const char *path, SceIoStat *st) { \
+		char b[160]; \
+		return TAI_CONTINUE(int, refs[h], swap(path, b, sizeof(b), 0), st); \
+	}
+OPEN_HOOK(open_hook, H_OPEN)
+OPEN_HOOK(shell_open_hook, H_SHELL_OPEN)
+ASYNC_HOOK(async_hook, H_ASYNC)
+ASYNC_HOOK(shell_async_hook, H_SHELL_ASYNC)
+STAT_HOOK(stat_hook, H_STAT)
+STAT_HOOK(shell_stat_hook, H_SHELL_STAT)
+
+static void hook_files(void) {
+	static const struct { int h; const char *module; uint32_t nid; const void *fn; } F[] = {
+		{H_OPEN, "ScePaf", 0x6C60AC61, open_hook}, {H_ASYNC, "ScePaf", 0x6A7EA9FD, async_hook}, {H_STAT, "ScePaf", 0xBCA5B623, stat_hook},
+		{H_SHELL_OPEN, "SceShell", 0x6C60AC61, shell_open_hook}, {H_SHELL_ASYNC, "SceShell", 0x6A7EA9FD, shell_async_hook},
+		{H_SHELL_STAT, "SceShell", 0xBCA5B623, shell_stat_hook}};
+	static int tried;
+	if (tried)
 		return;
-	if (frames % 60 == 0)
-		watch_choice();
-	paint_bar();
-	if (!confirmed && painted_at && now - painted_at > TEST) {
-		confirmed = 1;
-		log_line("half a minute, all well: %s", state_write(trial ? VC_HOME_WORKED : VC_HOME_KEEP) ? "noted" : "NOT noted");
+	tried = 1;
+	for (unsigned i = 0; i < sizeof(F) / sizeof(F[0]); i++) {
+		uids[F[i].h] = taiHookFunctionImport(&refs[F[i].h], F[i].module, LIB_KERNEL, F[i].nid, F[i].fn);
+		log_line("file hook %d: %08X", i, (unsigned)uids[F[i].h]);
 	}
 }
 
-enum { H_TEXTURE, H_SYSMODULE, H_COUNT };
-static tai_hook_ref_t refs[H_COUNT];
-static SceUID uids[H_COUNT] = {-1, -1};
+/* ---- copying Sony's pictures, which the app may not read, a little at a time ---- */
+
+/* 1 when finished. */
+static int copy_step(void) {
+	static const char *const FROM[] = {"ur0:appmeta/NPXS10015/livearea/contents", "vs0:app/NPXS10015/sce_sys/livearea/contents"};
+	static char buf[32 * 1024];
+	static int from = -1, seen, copied;
+	static SceUID dir = -1, in = -1, out = -1;
+	char path[320];
+	if (in >= 0) {
+		int n = sceIoRead(in, buf, sizeof(buf));
+		if (n > 0 && sceIoWrite(out, buf, n) == n)
+			return 0;
+		copied += n == 0;
+		if (n)
+			log_line("  stopped, 0x%08X", (unsigned)n);
+		sceIoClose(in);
+		sceIoClose(out);
+		in = out = -1;
+		return 0;
+	}
+	if (dir < 0) {
+		if (from < 0)
+			sceIoMkdir(VC_SONY, 0777);
+		if (++from == 2) {
+			char c = (char)('0' + (copied > 9 ? 9 : copied));
+			log_line("copied %d of Sony's pictures", copied);
+			from = -1;
+			state_write(VC_SONY_DONE, c);
+			return 1;
+		}
+		dir = sceIoDopen(FROM[from]);
+		seen = 0;
+		log_line("folder %s: %08X", FROM[from], (unsigned)dir);
+		return 0;
+	}
+	SceIoDirent e;
+	sceClibMemset(&e, 0, sizeof(e));
+	if (++seen > 60 || sceIoDread(dir, &e) <= 0) {
+		sceIoDclose(dir);
+		dir = -1;
+		return 0;
+	}
+	const char *dot = sceClibStrrchr(e.d_name, '.');
+	if (!dot || sceClibStrcmp(dot, ".png") || e.d_stat.st_size > 4 * 1024 * 1024)
+		return 0;
+	sceClibSnprintf(path, sizeof(path), "%s/%s", FROM[from], e.d_name);
+	in = sceIoOpen(path, SCE_O_RDONLY, 0);
+	sceClibSnprintf(path, sizeof(path), "%s/%s", VC_SONY, e.d_name);
+	out = in >= 0 ? sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666) : -1;
+	log_line("%s %d bytes: %08X %08X", e.d_name, (int)e.d_stat.st_size, (unsigned)in, (unsigned)out);
+	if (out < 0 && in >= 0) {
+		sceIoClose(in);
+		in = -1;
+	}
+	return 0;
+}
+
+/* ---- one part after the other ---- */
+
+static void start_part(int p) {
+	log_line("starting: %s", PART[p]);
+	if (p == HP_BATTERY)
+		load_battery();
+	if (p == HP_CORNER)
+		load_corner();
+	if (p == HP_PAGE)
+		hook_files();
+	on[p] = 1;
+}
+
+static int trial = -1;
+static SceInt64 trial_at;
+
+static void passed(int p, char c) {
+	log_line("%s: all well, %s", PART[p], state_write(VC_HOME_FILES[p], c) ? "noted" : "NOT noted");
+	want[p] = c;
+}
+
+static void try_parts(void) {
+	static int copying;
+	if (page_new && page_hit && page_hit_at && now - page_hit_at > TRIAL) {
+		page_new = 0;
+		passed(HP_PAGE, VC_WORKED);
+	}
+	if (trial == HP_COPY && copying) {
+		if (copy_step()) {
+			copying = 0;
+			passed(HP_COPY, VC_KEEP);
+			on[HP_COPY] = 0;
+			trial = -1;
+		}
+		return;
+	}
+	if (trial >= 0) {
+		if (now - trial_at < TRIAL)
+			return;
+		if (trial != HP_PAGE)
+			passed(trial, VC_WORKED);
+		else if (!page_hit) /* until the page is opened there is nothing to tell */
+			passed(HP_PAGE, VC_TRY);
+		trial = -1;
+		return;
+	}
+	for (int p = 0; p < HP_COUNT; p++) {
+		if (want[p] != VC_TRY || on[p])
+			continue;
+		if (!state_write(VC_HOME_FILES[p], VC_OFF)) {
+			want[p] = VC_PAUSED;
+			continue;
+		}
+		trial = p;
+		trial_at = now;
+		copying = p == HP_COPY;
+		if (p == HP_PAGE)
+			page_new = 1;
+		start_part(p);
+		return;
+	}
+}
+
+static void frame(void *arg) {
+	static int lasted;
+	(void)arg;
+	if (++frames % 15 || (now = sceKernelGetSystemTimeWide()) - began < WAIT)
+		return;
+	for (int p = 0; p < HP_COUNT; p++)
+		if (want[p] == VC_KEEP && !on[p] && p != HP_COPY)
+			start_part(p);
+	if (frames % 60 == 0)
+		watch_choices();
+	if (!stopped)
+		paint_bar();
+	if (now - began < SETTLE)
+		return;
+	if (!lasted) {
+		lasted = 1;
+		state_write(VC_BOOT, '0');
+		log_line("the start has lasted");
+	}
+	try_parts();
+}
+
+/* ---- starting ---- */
+
 static int paf_good;
 
-/* Only looks at what is asked for: Sony's answer always goes back as it is.
- * That is a pointer that counts who holds the texture, put where ret says. */
+/* What it returns is a pointer that counts who holds the texture, put where ret says. */
 static void *texture_hook(void **ret, void *plugin, const void *id) {
-	if (!started && paf_good && id) {
-		uint32_t hash = U32(id, ID_PARAM_HASH);
-		for (int i = 0; i < 5; i++)
-			if (hash == CELLS[i] && !started) {
-				started = 1;
-				began = sceKernelGetSystemTimeWide();
-				sceIoGetstat(VC_CONFIG, &loaded);
-				last_seen = loaded;
-				load_choice();
-				((RegisterFn)paf[F_REGISTER].fn)(frame, NULL);
-				log_line("started; waiting 15 seconds");
-			}
+	uint32_t hash = id ? U32(id, ID_PARAM_HASH) : 0;
+	for (int i = 0; i < VC_CELL_N && paf_good; i++) {
+		if (hash != CELLS[i])
+			continue;
+		if (!started) {
+			started = 1;
+			began = sceKernelGetSystemTimeWide();
+			sceIoGetstat(VC_CONFIG, &loaded);
+			last_seen = loaded;
+			load_choices();
+			((RegisterFn)paf[F_REGISTER].fn)(frame, NULL);
+			log_line("started; waiting 15 seconds");
+		}
+		void *cell = cells[i];
+		if (on[HP_BATTERY] && cell) {
+			static int told;
+			((AddRefFn)paf[F_ADD_REF].fn)(cell); /* the caller's, who gives it back */
+			*ret = cell;
+			if (!told)
+				log_line("battery: gave picture %d", i);
+			told = 1;
+			return ret;
+		}
 	}
 	return TAI_CONTINUE(void *, refs[H_TEXTURE], ret, plugin, id);
 }
@@ -253,15 +538,31 @@ static int sysmodule_hook(int id, SceSize args, void *argp, const void *opt) {
 
 int home_start(void) {
 	tai_module_info_t ti;
-	char state = state_read();
-	if (state != VC_HOME_TRY && state != VC_HOME_KEEP)
+	char state[HP_COUNT], boot = state_read(VC_BOOT);
+	int tries = boot >= '0' && boot <= '9' ? boot - '0' : 0, froze = -1, any = 0;
+	for (int p = 0; p < HP_COUNT; p++) {
+		state[p] = state_read(VC_HOME_FILES[p]);
+		if (state[p] == VC_OFF)
+			froze = p;
+		any |= state[p] == VC_KEEP || state[p] == VC_TRY || state[p] == VC_WORKED;
+	}
+	if (tries >= VC_BOOT_LIMIT || (!any && froze < 0))
 		return 0;
-	/* Off from here on, whatever happens. If that can't be written down, don't start. */
-	if (!state_write(VC_HOME_OFF))
+	/* If that can't be written down, don't start. */
+	if (!state_write(VC_BOOT, (char)('0' + tries + 1)))
 		return 0;
-	trial = state == VC_HOME_TRY;
-	log_open(VC_LOG_HOME);
-	log_line("Vita Colours " VC_VERSION " in the home screen, %s", trial ? "a test" : "kept");
+	if (froze >= 0) { /* one freeze is enough: nothing new until the next save */
+		for (int p = 0; p < HP_COUNT; p++)
+			if ((state[p] == VC_OFF && !state_write(VC_HOME_FILES[p], VC_FROZE)) ||
+			    (state[p] == VC_TRY && !state_write(VC_HOME_FILES[p], VC_PAUSED)))
+				return 0;
+		/* The log tells how it went last time: keep it. */
+		log_keep(VC_LOG_HOME);
+		log_line("---- the next start: %s froze and is off", PART[froze]);
+	} else {
+		log_open(VC_LOG_HOME);
+	}
+	log_line("Vita Colours " VC_VERSION " in the home screen, start %d", tries + 1);
 	sceClibMemset(&ti, 0, sizeof(ti));
 	ti.size = sizeof(ti);
 	if (taiGetModuleInfo("ScePaf", &ti) >= 0)

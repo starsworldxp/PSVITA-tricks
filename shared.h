@@ -3,17 +3,35 @@
 #define VC_SHARED_H
 #include <stdint.h>
 
-#define VC_VERSION "0.3"
+#define VC_VERSION "0.4"
 #define VC_DIR "ur0:data/vitacolours"
 #define VC_CONFIG VC_DIR "/settings.cfg"
 #define VC_GUARD VC_DIR "/guard"            /* Settings: starts in a row that didn't last */
-/* The home screen's half: one letter, one of these. It starts only on TRY or
- * KEEP, and writes OFF before anything else. */
-#define VC_HOME_STATE VC_DIR "/home_state"
-#define VC_HOME_TRY 'T'    /* the app: try it once */
-#define VC_HOME_OFF '0'    /* started, and not (yet) come through */
-#define VC_HOME_WORKED 'W' /* came through the test: the person decides */
-#define VC_HOME_KEEP 'K'   /* start it each time */
+#define VC_SONY VC_DIR "/sony"     /* copies of the pictures on Settings' page, made by the home screen */
+#define VC_SONY_DONE VC_SONY "/done"
+#define VC_LIVE VC_DIR "/livearea" /* the same, recoloured by the app */
+#define VC_CORNER VC_DIR "/corner.raw"   /* the icon in the top right corner, drawn by the app */
+#define VC_CELLS VC_DIR "/battery.raw"   /* the battery, empty to full, one after the other */
+#define VC_CORNER_W 120 /* red, green, blue, alpha; the sizes are Sony's own */
+#define VC_CORNER_H 110
+#define VC_CELL_W 48
+#define VC_CELL_H 28
+#define VC_CELL_N 5
+
+/* The home screen's half, in parts that are each tried on their own, in this
+ * order. A part has a file of one letter; no file: the part isn't wanted. */
+enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COPY, HP_CORNER, HP_PAGE, HP_COUNT };
+static const char *const VC_HOME_FILES[HP_COUNT] = {
+	VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_corner", VC_DIR "/state_page"};
+#define VC_TRY 'T'    /* the app: try it once */
+#define VC_OFF '0'    /* being tried: written before it starts, so still there after a freeze */
+#define VC_FROZE 'F'  /* was still OFF at the next start: stays off */
+#define VC_PAUSED 'P' /* another part froze: not tried until the next save */
+#define VC_WORKED 'W' /* came through: the person decides */
+#define VC_KEEP 'K'   /* start it each time */
+#define VC_BOOT VC_DIR "/state_boot" /* starts in a row that didn't last, as a digit */
+#define VC_BOOT_LIMIT 2
+#define VC_OLD_STATE VC_DIR "/home_state" /* version 0.3's, for the clock */
 #define VC_LOG VC_DIR "/log.txt"
 #define VC_LOG_HOME VC_DIR "/log_home.txt"
 #define VC_PLUGIN "ur0:tai/vitacolours.suprx"
@@ -21,8 +39,8 @@
 
 /* What can have a colour. In settings.cfg, "name=RRGGBB" on a line of its own;
  * a part that isn't there keeps Sony's colour. */
-enum { VC_SETTINGS, VC_ICONS, VC_PARTS };
-static const char *const VC_NAMES[VC_PARTS] = {"settings", "icons"};
+enum { VC_SETTINGS, VC_ICONS, VC_BAR, VC_BATTERY, VC_PARTS };
+static const char *const VC_NAMES[VC_PARTS] = {"settings", "icons", "bar", "battery"};
 
 static inline int vc_hex(const char *s, uint32_t *rgb) {
 	uint32_t v = 0;
