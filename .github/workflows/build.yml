@@ -1,0 +1,41 @@
+name: Build Vita Colours
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SDK_URL: https://github.com/vitasdk/autobuilds/releases/download/master-linux-v2.529/vitasdk-x86_64-linux-gnu-2025-03-11_15-12-52.tar.bz2
+      SDK_SHA256: 4fd03f4a0b855584371cbed35e82356e2f5c1f74713ac95bce342e00bc7df6d5
+      TAIHEN_URL: https://github.com/yifanlu/taiHEN/releases/download/v0.11/taihen.tar.gz
+      TAIHEN_SHA256: 6a7d4592b983292e8b8c53c624fa800e33ff69fe06c9d267cafc33d0ded4d2a9
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the plugin list editor and the screens
+        run: |
+          mkdir -p out
+          gcc -Wall -Wextra -Werror -fsanitize=address,undefined -o out/t1 tests/test_taiconfig.c app/taiconfig.c && out/t1
+          gcc -Wall -Wextra -Werror -fsanitize=address,undefined -o out/t2 tests/test_ui.c app/ui.c && out/t2 out
+      - name: Get the Vita tools
+        run: |
+          export VITASDK="$RUNNER_TEMP/vitasdk"
+          mkdir -p "$VITASDK"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/sdk.tar.bz2" "$SDK_URL"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/taihen.tar.gz" "$TAIHEN_URL"
+          echo "$SDK_SHA256  $RUNNER_TEMP/sdk.tar.bz2" | sha256sum -c
+          echo "$TAIHEN_SHA256  $RUNNER_TEMP/taihen.tar.gz" | sha256sum -c
+          tar xjf "$RUNNER_TEMP/sdk.tar.bz2" -C "$VITASDK" --strip-components=1
+          tar xzf "$RUNNER_TEMP/taihen.tar.gz" -C "$VITASDK/arm-vita-eabi"
+          echo "VITASDK=$VITASDK" >> "$GITHUB_ENV"
+          echo "$VITASDK/bin" >> "$GITHUB_PATH"
+      - name: Build
+        run: cmake -S . -B build && cmake --build build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaColours
+          path: build/VitaColours.vpk
+          if-no-files-found: error
