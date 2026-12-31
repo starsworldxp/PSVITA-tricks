@@ -21,7 +21,7 @@ jobs:
           pip install -q --break-system-packages pillow==12.0.0 unicorn==2.1.4 pyelftools==0.32
           F="-Wall -Wextra -Werror -fsanitize=address,undefined"
           gcc $F -o out/t1 tests/test_taiconfig.c app/taiconfig.c && out/t1
-          gcc $F -o out/t2 tests/test_ui.c app/ui.c app/picture.c -lm && out/t2 out
+          gcc $F -o out/t2 tests/test_ui.c app/ui.c && out/t2 out
           gcc $F -O1 -o out/t3 tests/test_picture.c app/picture.c -lm
           python3 tests/make_samples.py out && out/t3 out && python3 tests/make_samples.py out check
       - name: Get the Vita tools
@@ -38,7 +38,7 @@ jobs:
           echo "$VITASDK/bin" >> "$GITHUB_PATH"
       - name: Test the home screen's half against a pretend one
         run: |
-          arm-vita-eabi-gcc -O2 -Wall -Wextra -Werror -std=gnu11 -fno-builtin -nostdlib -nostartfiles \
+          arm-vita-eabi-gcc -O2 -Wall -Wextra -Werror -std=gnu11 -fno-strict-aliasing -fno-builtin -nostdlib -nostartfiles \
             -Wl,-Ttext=0x81000000,-e,test_main -o out/home.elf plugin/home.c plugin/paf.c tests/home_mock.c -lgcc
           python3 tests/run_home.py out/home.elf
       - name: Build

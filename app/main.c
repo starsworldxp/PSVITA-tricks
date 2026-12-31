@@ -1,26 +1,21 @@
 /*
- * Vita Colours: the app. Picks the colours and pictures, makes recoloured copies
- * of the pictures on Settings' page, puts the plugin in ur0:tai and its lines in
- * taiHEN's config.txt, and takes it all out again.
+ * Vita Colours: the app. Picks the colours, puts the plugin in ur0:tai and its
+ * lines in taiHEN's config.txt, and takes it all out again.
  */
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
-#include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/touch.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 #include <taihen.h>
 
 #include "../shared.h"
-#include "picture.h"
 #include "taiconfig.h"
 #include "ui.h"
 
@@ -28,10 +23,6 @@ int taiReloadConfig(void); /* in the library, but not in its header */
 
 #define FIRST_BACKUP VC_DIR "/config_backup.txt"
 #define REPORT_COPY "ux0:data/VitaColours_report.txt"
-
-#define OWN_DIR "ux0:data/VitaColours" /* where someone can put pictures of their own */
-
-unsigned int _newlib_heap_size_user = 96 * 1024 * 1024; /* a photo, opened, is big */
 
 static Ui ui;
 
@@ -47,13 +38,13 @@ static int exists(const char *path) {
 	return sceIoGetstat(path, &st) >= 0;
 }
 
-static char *read_upto(const char *path, int *len, int most) {
+static char *read_all(const char *path, int *len) {
 	SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
 	if (fd < 0)
 		return NULL;
 	int size = (int)sceIoLseek32(fd, 0, SCE_SEEK_END), got = 0;
 	sceIoLseek32(fd, 0, SCE_SEEK_SET);
-	char *b = size >= 0 && size < most ? malloc((size_t)size + 1) : NULL;
+	char *b = size >= 0 && size < 1024 * 1024 ? malloc((size_t)size + 1) : NULL;
 	while (b && got < size) {
 		int n = sceIoRead(fd, b + got, (SceSize)(size - got));
 		if (n <= 0)
@@ -70,8 +61,6 @@ static char *read_upto(const char *path, int *len, int most) {
 	*len = size;
 	return b;
 }
-
-static char *read_all(const char *path, int *len) { return read_upto(path, len, 1024 * 1024); }
 
 /* Writes and reads back. */
 static int write_all(const char *path, const char *b, int len) {
@@ -140,232 +129,58 @@ static int change_config(char *(*edit)(const char *)) {
 	return rc;
 }
 
-/* ---- pictures ---- */
+/* ---- the home screen's half ---- */
 
-static int ends_with(const char *s, const char *end) {
-	size_t a = strlen(s), b = strlen(end);
-	return a > b && !strcasecmp(s + a - b, end);
+static char home_state(void) {
+	int len = 0;
+	char *t = read_all(VC_HOME_STATE, &len), c = t && len ? t[0] : 0;
+	free(t);
+	return c;
 }
 
-static void find_pictures(const char *dir, int depth) {
-	SceUID d = sceIoDopen(dir);
-	SceIoDirent e;
-	if (d < 0)
-		return;
-	for (int n = 0; n < 2000 && ui.files < PICTURES; n++) {
-		char path[320];
-		memset(&e, 0, sizeof(e));
-		if (sceIoDread(d, &e) <= 0)
-			break;
-		if (e.d_name[0] == '.')
-			continue;
-		if (snprintf(path, sizeof(path), "%s/%s", dir, e.d_name) >= (int)sizeof(ui.file[0]))
-			continue;
-		if (SCE_S_ISDIR(e.d_stat.st_mode)) {
-			if (depth < 3)
-				find_pictures(path, depth + 1);
-		} else if (ends_with(path, ".png") || ends_with(path, ".jpg") || ends_with(path, ".jpeg")) {
-			strcpy(ui.file[ui.files++], path);
-		}
-	}
-	sceIoDclose(d);
-}
-
-/* The picture chosen for the corner (0) or the guide (1), side by side pixels; NULL if it can't be used. */
-static unsigned char *chosen(int k, int *w, int *h) {
-	int len = 0, c = ui.choice[k];
-	if (c == CHOICE_OURS && k == 0) {
-		unsigned char *px = malloc(THUMB * THUMB * 4);
-		if (px)
-			picture_heart(px, THUMB, ui_heart(&ui));
-		*w = *h = THUMB;
-		return px;
-	}
-	if (c >= CHOICE_FILE + ui.files)
-		return NULL;
-	char *file = read_upto(c == CHOICE_OURS ? "app0:kitty.png" : ui.file[c - CHOICE_FILE], &len, 24 * 1024 * 1024);
-	unsigned char *px = file ? picture_open((unsigned char *)file, len, w, h) : NULL;
-	free(file);
-	return px;
-}
-
-static void show_picture(int k) {
-	int w, h;
-	ui.bad[k] = 0;
-	memset(ui.thumb[k], 0, sizeof(ui.thumb[k]));
-	if (ui.choice[k] == CHOICE_SONY)
-		return;
-	unsigned char *px = chosen(k, &w, &h);
-	if (px)
-		picture_fit(ui.thumb[k], THUMB, 0, 0, THUMB, THUMB, px, w, h);
-	else
-		ui.bad[k] = 1;
-	free(px);
-}
-
-static int empty_folder(const char *dir) {
-	SceUID d = sceIoDopen(dir);
-	SceIoDirent e;
-	int left = 0;
-	if (d < 0)
-		return 1;
-	for (;;) {
-		char path[320];
-		memset(&e, 0, sizeof(e));
-		if (sceIoDread(d, &e) <= 0)
-			break;
-		snprintf(path, sizeof(path), "%s/%s", dir, e.d_name);
-		if (!SCE_S_ISDIR(e.d_stat.st_mode) && sceIoRemove(path) < 0)
-			left++;
-	}
-	sceIoDclose(d);
-	return !left;
-}
-
-static char notes[2048]; /* what save() did, for the report */
-static void note(const char *fmt, ...) {
-	size_t at = strlen(notes);
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(notes + at, sizeof(notes) - at, fmt, ap);
-	va_end(ap);
-}
-
-static int put_png(const char *name, unsigned char *png, int len) {
-	char path[320];
-	snprintf(path, sizeof(path), "%s/%s", VC_LIVE, name);
-	int ok = png && write_all(path, (char *)png, len);
-	note("%s: %s, %d bytes\n", name, ok ? "made" : "NOT made", png ? len : 0);
-	free(png);
-	return ok;
-}
-
-/* Copies of the pictures on Settings' page, changed. Sony's are only read. 1 if all went well. */
-static int make_page(void) {
-	static const char *const FROM[] = {"ur0:appmeta/NPXS10015/livearea/contents", "vs0:app/NPXS10015/sce_sys/livearea/contents"};
-	int colour = ui.on[VC_SETTINGS], swap = ui.choice[1] != CHOICE_SONY, ok = 1, found = 0, gw = 0, gh = 0, len;
-	uint32_t rgb = ui.colour[VC_SETTINGS];
-	empty_folder(VC_LIVE);
-	if (!colour && !swap)
-		return 1;
-	unsigned char *guide = swap ? chosen(1, &gw, &gh) : NULL;
-	ok = !swap || guide;
-	sceIoMkdir(VC_LIVE, 0777);
-	/* The second is the one to go by if both have a picture of the same name. */
-	for (int f = 0; f < 2; f++) {
-		SceUID d = sceIoDopen(FROM[f]);
-		SceIoDirent e;
-		note("%s: 0x%08X\n", FROM[f], (unsigned)d);
-		if (d < 0)
-			continue;
-		for (int n = 0; n < 60; n++) {
-			char path[400];
-			int w, h;
-			memset(&e, 0, sizeof(e));
-			if (sceIoDread(d, &e) <= 0)
-				break;
-			if (!ends_with(e.d_name, ".png"))
-				continue;
-			snprintf(path, sizeof(path), "%s/%s", FROM[f], e.d_name);
-			unsigned char *in = (unsigned char *)read_upto(path, &len, 4 * 1024 * 1024);
-			if (!in || !picture_size(in, len, &w, &h) || w > 960 || h > 544) {
-				note("%s: can't be read\n", e.d_name);
-				free(in);
-				ok = 0;
-				continue;
-			}
-			note("%s %dx%d kind %d\n", e.d_name, w, h, in[25]);
-			int out_len = 0;
-			if (strstr(e.d_name, "guide")) {
-				unsigned char *px = guide ? calloc((size_t)(w * h), 4) : NULL;
-				if (px) {
-					/* Wide, if it has room for words too: the picture goes on the left. */
-					int box = w > h * 3 / 2 ? h : w;
-					picture_fit(px, w, 0, 0, box, h, guide, gw, gh);
-					ok &= put_png(e.d_name, picture_png(px, w, h, &out_len), out_len);
-				}
-				free(px);
-			} else if (colour) {
-				unsigned char *out = picture_recolour(in, len, rgb, &out_len);
-				ok &= put_png(e.d_name, out, out_len);
-				found = 1;
-			}
-			free(in);
-		}
-		sceIoDclose(d);
-	}
-	if (colour && !found) { /* Sony's can't be read: plain ones under the names they have */
-		put_png("bg0.png", picture_plain(rgb, 840, 500, &len), len);
-		put_png("default_gate.png", picture_plain(rgb, 280, 158, &len), len);
-		ok = 0;
-	}
-	free(guide);
-	return ok;
-}
-
-/* The battery and the corner icon, as plain pixels for the plugin. */
-static int make_bar(void) {
-	int ok = 1, w, h;
-	const int cell = VC_CELL_W * VC_CELL_H * 4, size = VC_CORNER_W * VC_CORNER_H * 4;
-	sceIoRemove(VC_CELLS);
-	sceIoRemove(VC_CORNER);
-	unsigned char *px = calloc(1, (size_t)(cell * VC_CELL_N > size ? cell * VC_CELL_N : size));
-	if (!px)
-		return 0;
-	if (ui.on[VC_BATTERY]) {
-		for (int i = 0; i < VC_CELL_N; i++)
-			picture_battery(px + i * cell, ui.colour[VC_BATTERY], i);
-		ok &= write_all(VC_CELLS, (char *)px, cell * VC_CELL_N);
-	}
-	if (ui.choice[0] != CHOICE_SONY) {
-		unsigned char *own = chosen(0, &w, &h);
-		memset(px, 0, (size_t)size);
-		if (own) /* the part of Sony's icon that is on the screen */
-			picture_fit(px, VC_CORNER_W, 34, 26, 76, 76, own, w, h);
-		ok &= own && write_all(VC_CORNER, (char *)px, size);
-		free(own);
-	}
-	free(px);
-	return ok;
+static int set_home(char c) {
+	if (c)
+		return write_all(VC_HOME_STATE, &c, 1);
+	sceIoRemove(VC_HOME_STATE);
+	return !exists(VC_HOME_STATE);
 }
 
 /* ---- the buttons ---- */
 
 static int write_choices(void) {
-	char b[700] = "";
-	static const char *const KEYS[2] = {"corner", "guide"};
+	char b[200] = "";
 	size_t at = 0;
 	for (int i = 0; i < VC_PARTS; i++)
 		if (ui.on[i])
 			at += (size_t)snprintf(b + at, sizeof(b) - at, "%s=%06X\n", VC_NAMES[i], (unsigned)ui.colour[i]);
-	for (int k = 0; k < 2; k++)
-		if (ui.choice[k] != CHOICE_SONY)
-			at += (size_t)snprintf(b + at, sizeof(b) - at, "%s=%s\n", KEYS[k],
-			                       ui.choice[k] == CHOICE_OURS ? "ours" : ui.file[ui.choice[k] - CHOICE_FILE]);
 	/* never the same twice, so the plugin sees that something was saved */
 	at += (size_t)snprintf(b + at, sizeof(b) - at, "saved=%llu\n", (unsigned long long)sceKernelGetProcessTimeWide());
 	return write_all(VC_CONFIG, b, (int)at);
 }
 
+/* What versions 0.1 and 0.2 left. The folder only ever held 0.2's own copies. */
+static void clear_old(void) {
+	static const char *const OLD[] = {
+		VC_DIR "/livearea/bg0.png", VC_DIR "/livearea/default_gate.png", VC_DIR "/livearea/item_usersguide.png",
+		VC_DIR "/corner.raw", VC_DIR "/battery.raw", VC_DIR "/guard_home", VC_DIR "/guard_page"};
+	for (unsigned i = 0; i < sizeof(OLD) / sizeof(OLD[0]); i++)
+		sceIoRemove(OLD[i]);
+	sceIoRmdir(VC_DIR "/livearea");
+}
+
 static void save(void) {
-	int len = 0;
-	if (ui.bad[0] || ui.bad[1]) {
-		say(0, "One of the pictures you chose can't be used (too big, or damaged). Pick another one first. Nothing was changed.");
-		return;
-	}
+	int len = 0, there_len = 0, icons = ui.on[VC_ICONS];
+	char was = home_state();
 	sceIoMkdir("ur0:data", 0777);
 	sceIoMkdir(VC_DIR, 0777);
-	notes[0] = 0;
-	int page = make_page(), bar = make_bar();
-	if (!write_choices()) {
+	/* Off until everything else is in place. */
+	if (!set_home(0) || !write_choices()) {
 		say(0, "Couldn't save your choices. Check there is free space.");
 		return;
 	}
+	clear_old();
 	sceIoRemove(VC_GUARD); /* a fresh try */
-	sceIoRemove(VC_GUARD_HOME);
-	sceIoRemove(VC_GUARD_PAGE);
 	char *ours = read_all("app0:vitacolours.suprx", &len);
-	int there_len = 0;
 	char *there = read_all(VC_PLUGIN, &there_len);
 	int same = ours && there && there_len == len && !memcmp(there, ours, (size_t)len);
 	int ok = same || (ours && write_all(VC_PLUGIN, ours, len));
@@ -375,7 +190,7 @@ static void save(void) {
 		say(0, "Couldn't copy the plugin. Check there is free space, and that \"Enable Unsafe Homebrew\" is on in HENkaku Settings.");
 		return;
 	}
-	int rc = change_config(taiconfig_add);
+	int rc = change_config(icons ? taiconfig_add : taiconfig_settings);
 	if (rc < 0) {
 		say(0, "Couldn't change the plugin list, so it was left as it was.");
 		return;
@@ -383,33 +198,36 @@ static void save(void) {
 	ui.installed = 1;
 	/* Every time: the list may have been changed but not read again last time. */
 	int reloaded = taiReloadConfig() >= 0;
-	if (!page || !bar)
-		say(0, "Saved, but not every picture could be made. Press START and send Claude a photo of the log. The rest works.");
-	else if (rc > 0 || !same || !reloaded)
-		say(1, "Saved. One more step, needed once for each new version: turn the Vita fully off (hold the power button, Power Off), "
-		       "turn it on, and run your hack again. Then everything shows.");
-	else
-		say(1, "Saved. The top bar changes a few seconds after you go back. For Settings, close it fully (peel its page away) and "
-		       "open it again. If something hasn't changed, restart the Vita and run your hack again.");
+	int kept = same && (was == VC_HOME_KEEP || was == VC_HOME_WORKED);
+	if (icons && !set_home(kept ? was : VC_HOME_TRY)) {
+		set_home(0);
+		say(0, "Saved, but the clock's test couldn't be set up, so the home screen stays Sony's.");
+	} else if (icons && !kept) {
+		say(1, "Saved. To test the clock colour: turn the Vita fully off, turn it on and run your hack. Wait a minute, then open this app. "
+		       "If it freezes, hold power for 30 seconds and run the hack again: it is already switched off.");
+	} else if (!reloaded) {
+		say(1, "Saved. Turn the Vita fully off, turn it on, and run your hack to see it.");
+	} else {
+		say(1, "Saved. Close Settings fully (peel its page away) and open it again. The clock changes by itself.");
+	}
 }
 
 static void restore(void) {
+	int home = set_home(0);
 	/* The list first: a plugin that is listed but gone would be worse. */
 	if (change_config(taiconfig_remove) < 0) {
 		say(0, "Couldn't change the plugin list. Restart the Vita: your colours stay off until you run the hack again.");
 		return;
 	}
-	empty_folder(VC_LIVE);
-	sceIoRmdir(VC_LIVE);
-	static const char *const FILES[] = {VC_PLUGIN, VC_CONFIG, VC_CORNER, VC_CELLS, VC_GUARD, VC_GUARD_HOME, VC_GUARD_PAGE};
-	int left = 0;
+	clear_old();
+	static const char *const FILES[] = {VC_PLUGIN, VC_CONFIG, VC_GUARD};
+	int left = !home;
 	for (unsigned i = 0; i < sizeof(FILES) / sizeof(FILES[0]); i++) {
 		sceIoRemove(FILES[i]);
 		left |= exists(FILES[i]);
 	}
 	for (int i = 0; i < VC_PARTS; i++)
 		ui.on[i] = 0;
-	ui.choice[0] = ui.choice[1] = CHOICE_SONY;
 	ui.installed = plugin_on();
 	taiReloadConfig();
 	if (left)
@@ -420,7 +238,8 @@ static void restore(void) {
 
 static void report(void) {
 	static const char *const LOGS[] = {VC_LOG_HOME, VC_LOG};
-	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " VC_VERSION "\n%s", notes);
+	char state = home_state();
+	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " VC_VERSION ", home screen state %c\n", state ? state : '-');
 	for (int i = 0; i < 2; i++) {
 		int len = 0;
 		char *t = read_all(LOGS[i], &len);
@@ -434,69 +253,41 @@ static void report(void) {
 }
 
 static void act(Action a) {
-	if (a == DO_SAVE)
+	if (a == DO_SAVE) {
 		save();
-	else if (a == DO_RESTORE)
+	} else if (a == DO_RESTORE) {
 		restore();
-	else if (a == DO_REPORT)
+	} else if (a == DO_REPORT) {
 		report();
-	else if (a == DO_PICTURE)
-		show_picture(ui.part - P_CORNER);
-	else if (a == DO_LOOK) {
-		show_picture(0);
-		show_picture(1);
+	} else if (a == DO_KEEP) {
+		if (set_home(VC_HOME_KEEP))
+			say(1, "Kept. The clock colour comes back each time you run your hack. If it ever freezes, it switches itself off again.");
+		else
+			say(0, "Couldn't save that. The clock colour stays off after the next restart.");
+	} else if (a == DO_DROP) {
+		ui.on[VC_ICONS] = 0;
+		save();
 	}
-}
-
-/* "key=value" on a line of its own */
-static int choice_from(const char *cfg, const char *key) {
-	size_t n = strlen(key);
-	for (const char *s = cfg; s; s = strchr(s, '\n')) {
-		s += *s == '\n';
-		if (strncmp(s, key, n) || s[n] != '=')
-			continue;
-		const char *v = s + n + 1;
-		size_t len = strcspn(v, "\r\n");
-		if (len == 4 && !strncmp(v, "ours", 4))
-			return CHOICE_OURS;
-		for (int i = 0; i < ui.files; i++)
-			if (strlen(ui.file[i]) == len && !strncmp(ui.file[i], v, len))
-				return CHOICE_FILE + i;
-		return CHOICE_SONY;
-	}
-	return CHOICE_SONY;
-}
-
-static int guard_full(const char *path, int limit) {
-	int len = 0;
-	char *g = read_all(path, &len);
-	int full = g && g[0] >= '0' + limit;
-	free(g);
-	return full;
 }
 
 static void hello(void) {
 	int len = 0;
 	ui.installed = plugin_on();
-	say(0, "Choose what to change with L and R, then a colour or picture, then press X to save. SELECT picks a whole pink set. "
-	       "Pictures of your own: save them in the Vita's browser, or copy them to ux0:data/VitaColours.");
-	sceIoMkdir("ux0:data", 0777);
-	sceIoMkdir(OWN_DIR, 0777);
-	find_pictures(OWN_DIR, 0);
-	find_pictures("ux0:picture", 0);
+	say(0, "Choose Settings or Clock & icons with L and R, then a colour, then press X to save. "
+	       "Corner icon, battery and pictures are out for now: they come back one at a time.");
 	char *cfg = read_all(VC_CONFIG, &len);
-	if (cfg) {
-		for (int i = 0; i < VC_PARTS; i++)
-			ui.on[i] = vc_colour(cfg, i, &ui.colour[i]);
-		ui.choice[0] = choice_from(cfg, "corner");
-		ui.choice[1] = choice_from(cfg, "guide");
-		act(DO_LOOK);
-	}
+	for (int i = 0; cfg && i < VC_PARTS; i++)
+		ui.on[i] = vc_colour(cfg, i, &ui.colour[i]);
 	free(cfg);
-	if (guard_full(VC_GUARD_HOME, VC_GUARD_HOME_LIMIT) || guard_full(VC_GUARD_PAGE, VC_GUARD_HOME_LIMIT))
-		say(0, "The home screen closed early twice, so that part switched itself off. Press START for the log. Saving tries again.");
-	else if (guard_full(VC_GUARD, VC_GUARD_LIMIT))
+	char state = home_state(), *g = read_all(VC_GUARD, &len);
+	if (state == VC_HOME_WORKED && ui.installed && ui.on[VC_ICONS])
+		ui.mode = ASK;
+	else if (state == VC_HOME_OFF)
+		say(0, "The clock's test isn't finished. If you only just started the Vita, wait a minute and open this app again. If the "
+		       "home screen froze, it is switched off now: press START and send Claude a photo of the log.");
+	else if (g && g[0] >= '0' + VC_GUARD_LIMIT)
 		say(0, "Settings closed early several times, so the colour switched itself off. Press START for the log. Saving tries again.");
+	free(g);
 }
 
 int main(void) {

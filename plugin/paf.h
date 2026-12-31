@@ -21,7 +21,7 @@
 #define LIB_STDC 0xA7D28DAE
 
 enum { F_FIND, F_REGISTER, F_GET_CHILD, F_SET_COLOR, F_SET_TEXTURE, F_PLANE_TYPE,
-       F_SURFACE, F_COPY, F_ADD_REF, F_POOL, F_NEW, F_BUTTON_TEXTURE, F_COUNT };
+       F_SURFACE, F_COPY, F_ADD_REF, F_POOL, F_NEW, F_COUNT };
 extern struct PafFunction { uint32_t lib, nid; uintptr_t fn; } paf[F_COUNT];
 
 typedef void *(*FindFn)(const char *);
@@ -45,7 +45,8 @@ typedef void *(*NewFn)(uint32_t);
 #define W_PARENT 360
 #define W_CHILDREN 372
 #define W_SHOW_ALPHA 416
-#define W_COLOR 432      /* 0xRRGGBBAA */
+#define W_ALPHA 428      /* a float: how solid. The fourth byte of W_COLOR is not to be trusted. */
+#define W_COLOR 432      /* bytes: red, green, blue, alpha */
 #define VT_IS_INHERIT (0x64 / 4)
 #define VT_TYPE_NAME (0x68 / 4)
 
@@ -58,7 +59,8 @@ int is_paf_widget(const void *w);
 extern int can_ask;              /* whether the system can say if a heap address is real; -1 not known yet */
 int address_known(const void *p);
 void *make_texture(const uint32_t *px, int w, int h); /* 0xAABBGGRR; NULL if it can't. Kept for good. */
-void set_colour(void *w, uint32_t rgba);              /* at once */
+uint32_t widget_rgb(const void *w);                   /* 0xRRGGBB */
+void set_colour(void *w, uint32_t rgb, float alpha);  /* at once */
 
 void log_open(const char *path);
 void log_line(const char *fmt, ...);

@@ -1,10 +1,8 @@
 /* Draws each screen to a .ppm in the folder given, and tries the buttons. */
 #include <assert.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
-#include "../app/picture.h"
 #include "../app/ui.h"
 
 static uint32_t px[SCREEN_W * SCREEN_H];
@@ -22,24 +20,11 @@ static void shot(const char *dir, const char *name) {
 	fclose(f);
 }
 
-static void thumbs(void) {
-	static unsigned char file[200000];
-	FILE *f = fopen("app/art/kitty.png", "rb");
-	assert(f);
-	int len = (int)fread(file, 1, sizeof(file), f), w, h;
-	fclose(f);
-	unsigned char *cat = picture_open(file, len, &w, &h);
-	assert(cat);
-	picture_fit(ui.thumb[1], THUMB, 0, 0, THUMB, THUMB, cat, w, h);
-	picture_heart(ui.thumb[0], THUMB, ui_heart(&ui));
-	free(cat);
-}
-
 int main(int argc, char **argv) {
 	const char *dir = argc > 1 ? argv[1] : ".";
 	ui_init(&ui);
-	strcpy(ui.message, "Pick what to change with L and R, then a colour or picture. Press X to save.");
-	shot(dir, "first");
+	strcpy(ui.message, "Saved. To test the clock colour: turn the Vita fully off, turn it on and run your hack. Wait a minute, then open this app. "
+	       "If it freezes, hold power for 30 seconds and run the hack again: it is already switched off.");
 	for (int i = 0; i < 40; i++) /* never off the palette */
 		ui_key(&ui, (Key[]){K_UP, K_LEFT, K_DOWN, K_RIGHT}[i / 10]);
 	assert(ui.at == PALETTE_N - 1 && ui.on[VC_SETTINGS] && !ui.on[VC_ICONS]);
@@ -51,26 +36,12 @@ int main(int argc, char **argv) {
 	assert(ui.part == VC_ICONS && ui.on[VC_ICONS] && ui.colour[VC_SETTINGS] == was);
 	ui_key(&ui, K_CIRCLE);
 	assert(!ui.on[VC_ICONS]);
-	ui_key(&ui, K_L);
-	ui_key(&ui, K_L); /* round to the last */
-	assert(ui.part == P_GUIDE);
-	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == MAIN); /* no colour to tune */
-	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
-	strcpy(ui.file[1], "nofolder.jpg");
-	ui.files = 2;
-	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice[1] == CHOICE_FILE + 1);
-	assert(ui_key(&ui, K_RIGHT) == DO_PICTURE && ui.choice[1] == CHOICE_SONY);
-	assert(ui_touch(&ui, 440 + 430, 200) == DO_PICTURE && ui.choice[1] == CHOICE_OURS);
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.on[VC_BAR] && ui.choice[0] == CHOICE_OURS);
-	thumbs();
-	shot(dir, "guide");
-	ui.choice[1] = CHOICE_FILE;
-	ui.bad[1] = 1;
-	shot(dir, "badfile");
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.choice[1] == CHOICE_FILE); /* keeps someone's own */
-	assert(ui_key(&ui, K_CIRCLE) == DO_PICTURE && ui.choice[1] == CHOICE_SONY);
-	assert(ui_touch(&ui, 40, 70) == DO_NOTHING && ui.part == VC_SETTINGS);
+	ui_key(&ui, K_R); /* round to the first */
+	assert(ui.part == VC_SETTINGS);
+	assert(ui_touch(&ui, 230, 70) == DO_NOTHING && ui.part == VC_ICONS);
+	assert(ui_key(&ui, K_SELECT) == DO_NOTHING && ui.on[VC_ICONS] && ui.on[VC_SETTINGS]);
 	shot(dir, "main");
+	ui_touch(&ui, 40, 70);
 	ui_key(&ui, K_SQUARE);
 	for (int i = 0; i < 60; i++)
 		ui_key(&ui, K_RIGHT);
@@ -83,8 +54,14 @@ int main(int argc, char **argv) {
 	assert(ui_key(&ui, K_CIRCLE) == DO_NOTHING && ui.mode == MAIN);
 	ui_key(&ui, K_TRIANGLE);
 	assert(ui_key(&ui, K_CROSS) == DO_RESTORE);
+	ui.mode = ASK;
+	assert(ui_key(&ui, K_L) == DO_NOTHING && ui.mode == ASK);
+	shot(dir, "ask");
+	assert(ui_key(&ui, K_CROSS) == DO_KEEP && ui.mode == MAIN);
+	ui.mode = ASK;
+	assert(ui_key(&ui, K_CIRCLE) == DO_DROP);
 	assert(ui_key(&ui, K_START) == DO_REPORT);
-	strcpy(ui.report, "Vita Colours 0.2 in the home screen\npaf ready: texture 00040001, open 00040003 00040005, look 00040007\n");
+	strcpy(ui.report, "Vita Colours 0.3, home screen state W\n== home screen\nhalf a minute, all well: noted\n");
 	shot(dir, "report");
 	puts("all screen checks passed");
 	return 0;

@@ -45,9 +45,12 @@ int main(void) {
 	CHECK(!taiconfig_has("*main\n" VC_PLUGIN "\n"));
 	/* Version 0.1's lines, without the home screen: added, and all gone after. */
 	const char *v1 = "*main\nur0:tai/henkaku.suprx\n# added by Vita Colours\n*NPXS10015\n" VC_PLUGIN "\n# added by Vita Colours\n*NPXS10016\n" VC_PLUGIN "\n";
-	CHECK(!taiconfig_has(v1));
+	CHECK(taiconfig_has(v1));
 	a = taiconfig_add(v1);
-	CHECK(taiconfig_has(a));
+	CHECK(taiconfig_has(a) && strstr(a, "henkaku.suprx\n" VC_PLUGIN "\n#"));
+	char *off = taiconfig_settings(a); /* the home screen left alone again */
+	CHECK(!strcmp(off, v1));
+	free(off);
 	char *r = taiconfig_remove(a);
 	CHECK(!strcmp(r, "*main\nur0:tai/henkaku.suprx\n"));
 	free(a);
@@ -55,9 +58,9 @@ int main(void) {
 
 	uint32_t c = 0;
 	CHECK(vc_colour("settings=1a2B3c\n", VC_SETTINGS, &c) && c == 0x1A2B3C);
-	CHECK(vc_colour("settings=1a2B3c\nguide=ux0:data/bar=1.png\nbar=0000ff\n", VC_BAR, &c) && c == 0xFF);
+	CHECK(vc_colour("settings=1a2B3c\nguide=ux0:data/icons=1.png\nicons=0000ff\n", VC_ICONS, &c) && c == 0xFF);
 	CHECK(!vc_colour("settings=12345", VC_SETTINGS, &c) && !vc_colour("", VC_SETTINGS, &c));
-	CHECK(!vc_colour("settings=123456\nicon=123456", VC_ICONS, &c) && !vc_colour("bar", VC_BAR, &c));
+	CHECK(!vc_colour("settings=123456\nicon=123456", VC_ICONS, &c) && !vc_colour("icons", VC_ICONS, &c));
 	printf(bad ? "%d failed\n" : "all config checks passed\n", bad);
 	return bad != 0;
 }

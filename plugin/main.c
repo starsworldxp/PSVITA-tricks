@@ -43,7 +43,7 @@ static uint32_t done_ids[32];
 static int done_n;
 
 static void paint(void *w, uint32_t page) {
-	uint32_t c = U32(w, W_COLOR), id = U32(w, W_ID);
+	uint32_t c = __builtin_bswap32(U32(w, W_COLOR)), id = U32(w, W_ID);
 	/* Faint or near black: the shade behind a message, not a background. */
 	if ((c & 0xFF) < 0xE0 || ((c >> 24) < 0x30 && (c >> 16 & 0xFF) < 0x30 && (c >> 8 & 0xFF) < 0x30))
 		return;
@@ -53,7 +53,7 @@ static void paint(void *w, uint32_t page) {
 		return;
 	int rc = ((SetTextureFn)paf[F_SET_TEXTURE].fn)(w, &flat, 0, 0);
 	if (rc >= 0 && (c >> 8) != 0xFFFFFF)
-		set_colour(w, 0xFFFFFF00u | (c & 0xFF));
+		set_colour(w, 0xFFFFFF, (float)(c & 0xFF) / 255.0f);
 	for (int i = 0; i < done_n; i++)
 		if (done_ids[i] == (page ^ id))
 			return;

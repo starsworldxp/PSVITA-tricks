@@ -2,10 +2,10 @@
 import sys
 from elftools.elf.elffile import ELFFile
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_INTR
-from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC
 
 failed = 0
-for again in (0, 1):
+for how in "TK0W-X":
     u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     u.mem_map(0x81000000, 0x400000)
     elf = ELFFile(open(sys.argv[1], "rb"))
@@ -22,10 +22,13 @@ for again in (0, 1):
             s, a = s + c, a + 1
         print(s.decode(), end="")
     u.hook_add(UC_HOOK_INTR, svc)
+    print(how, end=": ")
     end = 0x813FF000
     u.reg_write(UC_ARM_REG_SP, 0x813F0000)
     u.reg_write(UC_ARM_REG_LR, end)
-    u.reg_write(UC_ARM_REG_R0, again)
+    u.reg_write(UC_ARM_REG_R0, ord(how))
     u.emu_start(entry, end, timeout=50_000_000)
+    if u.reg_read(UC_ARM_REG_PC) != end:
+        sys.exit("ran out of time")
     failed += u.reg_read(UC_ARM_REG_R0)
 sys.exit(failed != 0)

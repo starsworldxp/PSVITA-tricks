@@ -3,6 +3,13 @@
 #define PICTURE_H
 #include <stdint.h>
 
+/* The status bar's own sizes: the icon in the corner, and the battery's five pictures. */
+#define VC_CORNER_W 120
+#define VC_CORNER_H 110
+#define VC_CELL_W 48
+#define VC_CELL_H 28
+#define VC_CELL_N 5
+
 /* Green in a PNG becomes rgb (0xRRGGBB), its light and shade kept, and everything
  * else stays. The result is malloc'd and of the same kind of PNG; NULL if it can't be read. */
 unsigned char *picture_recolour(const unsigned char *png, int len, uint32_t rgb, int *out_len);

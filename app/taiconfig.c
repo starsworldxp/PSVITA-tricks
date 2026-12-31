@@ -131,11 +131,11 @@ char *taiconfig_remove(const char *text) {
 	return finish(&d);
 }
 
-char *taiconfig_add(const char *text) {
+static char *add_from(const char *text, unsigned first) {
 	Doc d;
 	parse(&d, text);
 	remove_ours(&d);
-	for (unsigned k = 0; k < sizeof(SECTIONS) / sizeof(SECTIONS[0]) && !d.bad; k++) {
+	for (unsigned k = first; k < sizeof(SECTIONS) / sizeof(SECTIONS[0]) && !d.bad; k++) {
 		int at = find_section(&d, SECTIONS[k]);
 		if (at < 0) {
 			char head[16] = "*";
@@ -157,11 +157,14 @@ char *taiconfig_add(const char *text) {
 	return finish(&d);
 }
 
+char *taiconfig_add(const char *text) { return add_from(text, 0); }
+char *taiconfig_settings(const char *text) { return add_from(text, 1); }
+
 int taiconfig_has(const char *text) {
 	Doc d;
 	int all = 1;
 	parse(&d, text);
-	for (unsigned k = 0; k < sizeof(SECTIONS) / sizeof(SECTIONS[0]); k++) {
+	for (unsigned k = 1; k < sizeof(SECTIONS) / sizeof(SECTIONS[0]); k++) {
 		int found = 0, in = 0;
 		for (int i = 0; i < d.n; i++) {
 			const char *s = d.l[i].s + strspn(d.l[i].s, " \t");
