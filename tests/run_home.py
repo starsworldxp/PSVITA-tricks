@@ -5,7 +5,7 @@ from unicorn import Uc, UC_ARCH_ARM, UC_MODE_ARM, UC_HOOK_INTR
 from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_R0, UC_ARM_REG_SP, UC_ARM_REG_LR, UC_ARM_REG_C1_C0_2, UC_ARM_REG_FPEXC
 
 failed = 0
-for how in "TKFBPX-":
+for how in "TKWOFBPX-":
     u = Uc(UC_ARCH_ARM, UC_MODE_ARM)
     u.mem_map(0x81000000, 0x400000)
     elf = ELFFile(open(sys.argv[1], "rb"))

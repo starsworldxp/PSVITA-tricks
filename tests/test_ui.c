@@ -30,8 +30,7 @@ static void thumbs(void) {
 	fclose(f);
 	unsigned char *cat = picture_open(file, len, &w, &h);
 	assert(cat);
-	picture_fit(ui.thumb[1], THUMB, 0, 0, THUMB, THUMB, cat, w, h);
-	picture_heart(ui.thumb[0], THUMB, ui_heart(&ui));
+	picture_fit(ui.thumb, THUMB, 0, 0, THUMB, THUMB, cat, w, h);
 	free(cat);
 }
 
@@ -59,17 +58,17 @@ int main(int argc, char **argv) {
 	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
 	strcpy(ui.file[1], "nofolder.jpg");
 	ui.files = 2;
-	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice[1] == CHOICE_FILE + 1);
-	assert(ui_key(&ui, K_RIGHT) == DO_PICTURE && ui.choice[1] == CHOICE_SONY);
-	assert(ui_touch(&ui, 440 + 430, 200) == DO_PICTURE && ui.choice[1] == CHOICE_OURS);
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.on[VC_BAR] && ui.choice[0] == CHOICE_OURS);
+	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice == CHOICE_FILE + 1);
+	assert(ui_key(&ui, K_RIGHT) == DO_PICTURE && ui.choice == CHOICE_SONY);
+	assert(ui_touch(&ui, 440 + 430, 200) == DO_PICTURE && ui.choice == CHOICE_OURS);
+	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.on[VC_BAR]);
 	thumbs();
 	shot(dir, "guide");
-	ui.choice[1] = CHOICE_FILE;
-	ui.bad[1] = 1;
+	ui.choice = CHOICE_FILE;
+	ui.bad = 1;
 	shot(dir, "badfile");
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.choice[1] == CHOICE_FILE); /* keeps someone's own */
-	assert(ui_key(&ui, K_CIRCLE) == DO_PICTURE && ui.choice[1] == CHOICE_SONY);
+	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.choice == CHOICE_FILE); /* keeps someone's own */
+	assert(ui_key(&ui, K_CIRCLE) == DO_PICTURE && ui.choice == CHOICE_SONY);
 	assert(ui_touch(&ui, 40, 70) == DO_NOTHING && ui.part == VC_SETTINGS);
 	shot(dir, "main");
 	ui_key(&ui, K_SQUARE);
@@ -85,14 +84,14 @@ int main(int argc, char **argv) {
 	ui_key(&ui, K_TRIANGLE);
 	assert(ui_key(&ui, K_CROSS) == DO_RESTORE);
 	ui.mode = ASK;
-	strcpy(ui.asked, "Clock & icons, Top bar, Battery, Corner icon, Settings' page");
+	strcpy(ui.asked, "Clock & icons, Top bar, Battery, Settings' page");
 	assert(ui_key(&ui, K_L) == DO_NOTHING && ui.mode == ASK);
 	shot(dir, "ask");
 	assert(ui_key(&ui, K_CROSS) == DO_KEEP && ui.mode == MAIN);
 	ui.mode = ASK;
 	assert(ui_key(&ui, K_CIRCLE) == DO_DROP);
 	assert(ui_key(&ui, K_START) == DO_REPORT);
-	strcpy(ui.report, "Vita Colours 0.4, parts WWWKW-, start 0\n== home screen\nstarting: battery\n");
+	strcpy(ui.report, "Vita Colours 0.5, parts WWWK-, start 0\n== home screen\nstarting: battery\n");
 	shot(dir, "report");
 	puts("all screen checks passed");
 	return 0;

@@ -15,13 +15,12 @@ int picture_size(const unsigned char *file, int len, int *w, int *h);
 /* Below, pixels are red, green, blue, alpha. */
 
 /* A PNG or JPEG of someone's own, malloc'd: a plain background round the subject
- * is made clear, and empty edges are cut off. NULL if it can't be read or is too big. */
+ * is made clear, and empty edges are cut off. A large one
+ * is made smaller. NULL if it can't be read or is more than 4096 wide or high. */
 unsigned char *picture_open(const unsigned char *file, int len, int *w, int *h);
 
 /* src as large as fits in the middle of the box x, y, w, h of dst (dw wide). */
 void picture_fit(unsigned char *dst, int dw, int x, int y, int w, int h, const unsigned char *src, int sw, int sh);
-
-void picture_heart(unsigned char *dst, int side, uint32_t rgb);
 
 /* The battery, level 0 to 4, VC_CELL_W by VC_CELL_H. */
 void picture_battery(unsigned char *dst, uint32_t rgb, int level);

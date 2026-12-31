@@ -3,37 +3,38 @@
 #define VC_SHARED_H
 #include <stdint.h>
 
-#define VC_VERSION "0.4"
+#define VC_VERSION "0.5"
 #define VC_DIR "ur0:data/vitacolours"
 #define VC_CONFIG VC_DIR "/settings.cfg"
 #define VC_GUARD VC_DIR "/guard"            /* Settings: starts in a row that didn't last */
 #define VC_SONY VC_DIR "/sony"     /* copies of the pictures on Settings' page, made by the home screen */
 #define VC_SONY_DONE VC_SONY "/done"
 #define VC_LIVE VC_DIR "/livearea" /* the same, recoloured by the app */
-#define VC_CORNER VC_DIR "/corner.raw"   /* the icon in the top right corner, drawn by the app */
 #define VC_CELLS VC_DIR "/battery.raw"   /* the battery, empty to full, one after the other */
-#define VC_CORNER_W 120 /* red, green, blue, alpha; the sizes are Sony's own */
-#define VC_CORNER_H 110
-#define VC_CELL_W 48
+#define VC_CELL_W 48 /* red, green, blue, alpha; the sizes are Sony's own */
 #define VC_CELL_H 28
 #define VC_CELL_N 5
 
 /* The home screen's half, in parts that are each tried on their own, in this
  * order. A part has a file of one letter; no file: the part isn't wanted. */
-enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COPY, HP_CORNER, HP_PAGE, HP_COUNT };
+enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COPY, HP_PAGE, HP_COUNT };
 static const char *const VC_HOME_FILES[HP_COUNT] = {
-	VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_corner", VC_DIR "/state_page"};
+	VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_page"};
 #define VC_TRY 'T'    /* the app: try it once */
 #define VC_OFF '0'    /* being tried: written before it starts, so still there after a freeze */
 #define VC_FROZE 'F'  /* was still OFF at the next start: stays off */
 #define VC_PAUSED 'P' /* another part froze: not tried until the next save */
-#define VC_WORKED 'W' /* came through: the person decides */
+#define VC_WORKED 'W' /* came through: goes on, and the app asks the person */
 #define VC_KEEP 'K'   /* start it each time */
 #define VC_BOOT VC_DIR "/state_boot" /* starts in a row that didn't last, as a digit */
 #define VC_BOOT_LIMIT 2
 #define VC_OLD_STATE VC_DIR "/home_state" /* version 0.3's, for the clock */
+/* The corner icon was a part until 0.4. It froze the home screen twice, soon after getting its picture. */
+#define VC_OLD_CORNER VC_DIR "/state_corner"
+#define VC_OLD_CORNER_PICTURE VC_DIR "/corner.raw"
 #define VC_LOG VC_DIR "/log.txt"
 #define VC_LOG_HOME VC_DIR "/log_home.txt"
+#define VC_LOG_BEFORE VC_DIR "/log_home_before.txt" /* the start before this one */
 #define VC_PLUGIN "ur0:tai/vitacolours.suprx"
 #define VC_GUARD_LIMIT 3
 

@@ -22,6 +22,13 @@ if len(sys.argv) == 2:
     s = Image.new("RGB", (400, 300), "white")
     ImageDraw.Draw(s).ellipse((100, 50, 300, 250), fill="white", outline="black", width=8)
     s.save(d + "/sticker.jpg", quality=80)
+    s = Image.new("RGBA", (4096, 4096), (0, 0, 0, 0))
+    ImageDraw.Draw(s).ellipse((1024, 1024, 3072, 3072), fill=(230, 20, 40, 255))
+    s.save(d + "/big.png")
+    white = Image.new("RGB", s.size, "white")
+    white.paste(s, mask=s)
+    white.save(d + "/big.jpg", quality=80)
+    Image.new("RGB", (4100, 50), "red").save(d + "/toobig.png")
 else:
     for n in ("page8", "page24", "page32"):
         a, b = (Image.open(f"{d}/{k}{n}.png").convert("RGBA") for k in ("", "pink_"))

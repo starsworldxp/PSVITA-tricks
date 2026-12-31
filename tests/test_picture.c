@@ -6,6 +6,8 @@
 #include "../app/picture.h"
 #include "../shared.h"
 
+#define GUIDE_W 120
+#define GUIDE_H 110
 static int bad;
 #define CHECK(c) do { if (!(c)) { bad++; printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
 
@@ -73,20 +75,27 @@ int main(int argc, char **argv) {
 	unsigned char *own = picture_open(in, len, &w, &h); /* a white-backed JPEG */
 	CHECK(own && w > 180 && w < 230 && own[3] == 0);       /* cut out and trimmed */
 	CHECK(own && own[(h / 2 * w + w / 2) * 4 + 3] == 255); /* its white middle stays */
-	unsigned char *to = calloc(VC_CORNER_W * VC_CORNER_H, 4);
+	unsigned char *to = calloc(GUIDE_W * GUIDE_H, 4);
 	if (own)
-		picture_fit(to, VC_CORNER_W, 34, 26, 76, 76, own, w, h);
-	CHECK(to[(64 * VC_CORNER_W + 72) * 4 + 3] == 255 && to[3] == 0 && to[(64 * VC_CORNER_W + 20) * 4 + 3] == 0);
-	unsigned char *png = picture_png(to, VC_CORNER_W, VC_CORNER_H, &out_len);
-	keep(dir, "corner_own.png", png, out_len);
+		picture_fit(to, GUIDE_W, 34, 26, 76, 76, own, w, h);
+	CHECK(to[(64 * GUIDE_W + 72) * 4 + 3] == 255 && to[3] == 0 && to[(64 * GUIDE_W + 20) * 4 + 3] == 0);
+	unsigned char *png = picture_png(to, GUIDE_W, GUIDE_H, &out_len);
+	keep(dir, "guide_own.png", png, out_len);
 	free(png); free(own); free(in); free(cat); free(to);
 
-	static unsigned char heart[176 * 176 * 4], cells[VC_CELL_N * VC_CELL_W * VC_CELL_H * 4];
-	picture_heart(heart, 176, 0xE538B1);
-	CHECK(heart[(88 * 176 + 88) * 4 + 3] == 255 && heart[3] == 0 && heart[(175 * 176 + 175) * 4 + 3] == 0);
-	png = picture_png(heart, 176, 176, &out_len);
-	keep(dir, "heart.png", png, out_len);
-	free(png);
+	static const struct { const char *name; int opens; } BIG[] = {{"big.png", 1}, {"big.jpg", 1}, {"toobig.png", 0}};
+	for (int i = 0; i < 3; i++) {
+		snprintf(path, sizeof(path), "%s/%s", dir, BIG[i].name);
+		in = load(path, &len);
+		own = picture_open(in, len, &w, &h);
+		CHECK(!own == !BIG[i].opens);
+		/* a red disc half as wide as the picture, made smaller, cut out and trimmed */
+		CHECK(!own || (w > 480 && w < 520 && h > 480 && h < 520 && own[3] < 30 && own[(h / 2 * w + w / 2) * 4] > 200 && own[(h / 2 * w + w / 2) * 4 + 1] < 60));
+		free(own);
+		free(in);
+	}
+
+	static unsigned char cells[VC_CELL_N * VC_CELL_W * VC_CELL_H * 4];
 	for (int i = 0; i < VC_CELL_N; i++)
 		picture_battery(cells + i * VC_CELL_W * VC_CELL_H * 4, 0xE538B1, i);
 	png = picture_png(cells, VC_CELL_W, VC_CELL_H * VC_CELL_N, &out_len);

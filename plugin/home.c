@@ -1,7 +1,6 @@
 /*
  * Vita Colours in the home screen (SceShell): the status bar's text and icons,
- * its background, the battery, the icon in the corner, and the pictures on
- * Settings' page.
+ * its background, the battery, and the pictures on Settings' page.
  *
  * Version 0.2 froze a real Vita here; 0.3 did only the icons and worked. So:
  * - the home screen is left alone for its first 15 seconds;
@@ -9,6 +8,7 @@
  *   other, and each is switched off on the card before it starts, so if one
  *   freezes the home screen it is off at the next start and nothing else new
  *   is tried until the person saves again;
+ * - the icon in the corner is left alone: giving it a picture froze 0.4 too;
  * - a start that doesn't last counts, and after two in a row nothing runs.
  *
  * Colours are set on Sony's own widgets, in memory. For the pictures, opening
@@ -29,8 +29,6 @@
 #define PAGE_INFOBAR 0xFFD7E3F0u
 #define INFORMATION_BAR 0x3A375CEFu
 #define GROUP_PAGES 0x89588FB3u /* the house, then a small icon for each open app */
-#define GROUP_CORNER 0x5BA2D706u
-#define CORNER_BUTTON 0x718CB7FFu
 /* The battery's pictures, empty to full: the home screen asks for one every few
  * seconds on its drawing thread, which is where this starts. */
 static const uint32_t CELLS[VC_CELL_N] = {0x78600544, 0x4A8AE255, 0x9E9CFCAB, 0xF85F0B80, 0x56E72F16};
@@ -64,7 +62,7 @@ static int state_write(const char *path, char c) {
 	return ok && state_read(path) == c;
 }
 
-static const char *const PART[HP_COUNT] = {"icons", "bar", "battery", "copy", "corner", "page"};
+static const char *const PART[HP_COUNT] = {"icons", "bar", "battery", "copy", "page"};
 static char want[HP_COUNT];           /* the states, as last read */
 static volatile int on[HP_COUNT];     /* the parts running now */
 
@@ -72,11 +70,11 @@ static volatile int on[HP_COUNT];     /* the parts running now */
 
 static uint32_t icons, bar;             /* 0xRRGGBB */
 static int have_icons, have_bar;
-static void *cells[VC_CELL_N], *corner; /* textures, or NULL for Sony's */
+static void *cells[VC_CELL_N]; /* textures, or NULL for Sony's */
 static int textures;
 
 static int read_pixels(SceUID fd, int w, int h, void **texture) {
-	static uint32_t px[VC_CORNER_W * VC_CORNER_H];
+	static uint32_t px[VC_CELL_W * VC_CELL_H];
 	int size = w * h * 4;
 	/* Textures are never given back, so only so many until the next restart. */
 	if (textures > 90 || sceIoRead(fd, px, size) != size)
@@ -86,8 +84,17 @@ static int read_pixels(SceUID fd, int w, int h, void **texture) {
 	return *texture != NULL;
 }
 
+#define SAME(a, b) ((a).st_size == (b).st_size && !sceClibMemcmp(&(a).st_mtime, &(b).st_mtime, sizeof((a).st_mtime)))
+
 static void load_battery(void) {
+	static SceIoStat made_from;
+	SceIoStat st;
 	void *t[VC_CELL_N] = {0};
+	/* Only if they changed, as textures are never given back. */
+	sceClibMemset(&st, 0, sizeof(st));
+	if (sceIoGetstat(VC_CELLS, &st) >= 0 && cells[0] && SAME(st, made_from))
+		return;
+	made_from = st;
 	SceUID fd = sceIoOpen(VC_CELLS, SCE_O_RDONLY, 0);
 	int all = fd >= 0;
 	for (int i = 0; i < VC_CELL_N && all; i++)
@@ -96,16 +103,6 @@ static void load_battery(void) {
 		sceIoClose(fd);
 	for (int i = 0; i < VC_CELL_N; i++)
 		cells[i] = all ? t[i] : NULL;
-}
-
-static void load_corner(void) {
-	SceUID fd = sceIoOpen(VC_CORNER, SCE_O_RDONLY, 0);
-	void *t = NULL;
-	if (fd >= 0) {
-		read_pixels(fd, VC_CORNER_W, VC_CORNER_H, &t);
-		sceIoClose(fd);
-	}
-	corner = t;
 }
 
 static void load_choices(void) {
@@ -120,8 +117,6 @@ static void load_choices(void) {
 	}
 	if (on[HP_BATTERY])
 		load_battery();
-	if (on[HP_CORNER])
-		load_corner();
 	char w[HP_COUNT + 1];
 	for (int p = 0; p < HP_COUNT; p++)
 		w[p] = want[p] ? want[p] : '-';
@@ -135,7 +130,6 @@ static void watch_choices(void) {
 	sceClibMemset(&st, 0, sizeof(st));
 	if (sceIoGetstat(VC_CONFIG, &st) < 0)
 		sceClibMemset(&st, 0, sizeof(st));
-#define SAME(a, b) ((a).st_size == (b).st_size && !sceClibMemcmp(&(a).st_mtime, &(b).st_mtime, sizeof((a).st_mtime)))
 	if (SAME(st, last_seen) && !SAME(st, loaded)) {
 		loaded = st;
 		load_choices();
@@ -222,19 +216,6 @@ static void paint_group(void *group) {
 		if (id == GROUP_PAGES) {
 			tint(c, set, icons);
 			return;
-		}
-		if (id == GROUP_CORNER) {
-			static int told;
-			/* Sony puts its own there now and then, so again each second. */
-			if (U32(c, W_ID) != CORNER_BUTTON || !on[HP_CORNER] || !corner || !paf[F_BUTTON_TEXTURE].fn || frames % 60 || !is_paf_widget(c))
-				continue;
-			if (!told)
-				log_line("corner: giving it the picture");
-			int rc = ((SetTextureFn)paf[F_BUTTON_TEXTURE].fn)(c, &corner, 0, 0);
-			if (!told)
-				log_line("  done, 0x%08X", (unsigned)rc);
-			told = 1;
-			continue;
 		}
 		for (unsigned k = 0; k < ICONS_N; k++)
 			if (U32(c, W_ID) == ICONS[k])
@@ -410,8 +391,6 @@ static void start_part(int p) {
 	log_line("starting: %s", PART[p]);
 	if (p == HP_BATTERY)
 		load_battery();
-	if (p == HP_CORNER)
-		load_corner();
 	if (p == HP_PAGE)
 		hook_files();
 	on[p] = 1;
@@ -421,6 +400,8 @@ static int trial = -1;
 static SceInt64 trial_at;
 
 static void passed(int p, char c) {
+	if (!want[p]) /* turned off in the app meanwhile */
+		return;
 	log_line("%s: all well, %s", PART[p], state_write(VC_HOME_FILES[p], c) ? "noted" : "NOT noted");
 	want[p] = c;
 }
@@ -473,7 +454,7 @@ static void frame(void *arg) {
 	if (++frames % 15 || (now = sceKernelGetSystemTimeWide()) - began < WAIT)
 		return;
 	for (int p = 0; p < HP_COUNT; p++)
-		if (want[p] == VC_KEEP && !on[p] && p != HP_COPY)
+		if ((want[p] == VC_KEEP || want[p] == VC_WORKED) && !on[p] && p != HP_COPY)
 			start_part(p);
 	if (frames % 60 == 0)
 		watch_choices();
@@ -560,6 +541,8 @@ int home_start(void) {
 		log_keep(VC_LOG_HOME);
 		log_line("---- the next start: %s froze and is off", PART[froze]);
 	} else {
+		sceIoRemove(VC_LOG_BEFORE);
+		sceIoRename(VC_LOG_HOME, VC_LOG_BEFORE);
 		log_open(VC_LOG_HOME);
 	}
 	log_line("Vita Colours " VC_VERSION " in the home screen, start %d", tries + 1);

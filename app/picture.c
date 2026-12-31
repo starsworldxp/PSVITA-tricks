@@ -179,13 +179,39 @@ static void clear_background(unsigned char *px, int w, int h) {
 	free(line);
 }
 
+/* No picture is shown larger than 200, so 1024 is plenty, and the rest of the work goes quicker. */
+static unsigned char *smaller(unsigned char *px, int *w, int *h) {
+	int by = ((*w > *h ? *w : *h) + 1023) / 1024, nw = *w / by, nh = *h / by;
+	if (by < 2 || !nw || !nh)
+		return px;
+	for (int y = 0; y < nh; y++)
+		for (int x = 0; x < nw; x++) {
+			int sum[4] = {0};
+			for (int j = 0; j < by * by; j++) {
+				const unsigned char *c = px + ((y * by + j / by) * *w + x * by + j % by) * 4;
+				for (int i = 0; i < 3; i++)
+					sum[i] += c[i] * c[3];
+				sum[3] += c[3];
+			}
+			unsigned char *c = px + (y * nw + x) * 4; /* never ahead of what is still to be read */
+			for (int i = 0; i < 3; i++)
+				c[i] = (unsigned char)(sum[3] ? sum[i] / sum[3] : 0);
+			c[3] = (unsigned char)(sum[3] / (by * by));
+		}
+	*w = nw;
+	*h = nh;
+	unsigned char *less = realloc(px, (size_t)(nw * nh * 4));
+	return less ? less : px;
+}
+
 unsigned char *picture_open(const unsigned char *file, int len, int *w, int *h) {
 	int n;
-	if (!stbi_info_from_memory(file, len, w, h, &n) || *w < 1 || *h < 1 || *w > 4096 || *h > 4096 || *w * *h > 8 * 1024 * 1024)
+	if (!stbi_info_from_memory(file, len, w, h, &n) || *w < 1 || *h < 1 || *w > 4096 || *h > 4096)
 		return NULL;
 	unsigned char *px = stbi_load_from_memory(file, len, w, h, &n, 4);
 	if (!px)
 		return NULL;
+	px = smaller(px, w, h);
 	clear_background(px, *w, *h);
 	int l = *w, t = *h, r = -1, b = -1;
 	for (int y = 0; y < *h; y++)
@@ -248,35 +274,6 @@ static uint32_t mix(uint32_t a, uint32_t b, float t) {
 	for (int s = 0; s < 24; s += 8)
 		out |= (uint32_t)((float)(a >> s & 0xFF) + ((float)(b >> s & 0xFF) - (float)(a >> s & 0xFF)) * t + 0.5f) << s;
 	return out;
-}
-
-/* Distance to a heart about 2 wide, its point down: a square on its corner and
- * two circles on its upper sides. Below 0 inside. */
-static float heart(float x, float y) {
-	const float half = 0.585f;
-	float a = (fabsf(x) + (y - 0.12f)) * 0.7071f, b = (fabsf(x) - (y - 0.12f)) * 0.7071f;
-	/* a runs along the lower side's outward way, b along the upper side's */
-	float qx = fabsf(a) - half, qy = fabsf(b) - half;
-	float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0, in = qx > qy ? qx : qy;
-	float square = sqrtf(ox * ox + oy * oy) + (in < 0 ? in : 0);
-	float cx = fabsf(x) - half * 0.7071f, cy = y - 0.12f + half * 0.7071f;
-	float circle = sqrtf(cx * cx + cy * cy) - half;
-	return square < circle ? square : circle;
-}
-
-void picture_heart(unsigned char *dst, int side, uint32_t rgb) {
-	float unit = (float)side / 2.16f;
-	memset(dst, 0, (size_t)(side * side * 4));
-	for (int y = 0; y < side; y++)
-		for (int x = 0; x < side; x++) {
-			unsigned char *c = dst + (y * side + x) * 4;
-			float u = ((float)x + 0.5f) / unit - 1.08f, v = ((float)y + 0.5f) / unit - 1.0f;
-			float d = heart(u, v) * unit, line = (float)side * 0.045f;
-			lay(c, mix(rgb, 0x1A0A14, 0.72f), 1 - ramp(d, -0.5f, 0.5f));
-			lay(c, mix(rgb, 0x3A0A2A, ramp(v, -0.2f, 1.3f) * 0.45f), 1 - ramp(d + line, -0.5f, 0.5f));
-			float gx = (u + 0.52f) / 0.2f, gy = (v + 0.48f) / 0.13f;
-			lay(c, 0xFFFFFF, 0.75f * (1 - ramp(sqrtf(gx * gx + gy * gy), 0.7f, 1.1f)));
-		}
 }
 
 /* Distance to a box with round corners. */

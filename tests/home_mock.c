@@ -74,6 +74,8 @@ SceSSize sceIoRead(SceUID f, void *b, SceSize n) { int i = f - 1, left = file_si
 SceSSize sceIoWrite(SceUID f, const void *b, SceSize n) { int i = f - 1; sceClibMemcpy(file_data[i] + at[i], b, n); at[i] += (int)n; file_size[i] = at[i]; file_time[i]++; return (SceSSize)n; }
 int sceIoGetstat(const char *p, SceIoStat *st) { int i = find(p); sceClibMemcpy(last_open, p, (SceSize)len(p) + 1); if (i < 0) return -1; st->st_size = file_size[i]; st->st_mtime.microsecond = (unsigned)file_time[i]; return 0; }
 
+int sceIoRemove(const char *p) { gone(p); return 0; }
+int sceIoRename(const char *a, const char *b) { int i = find(a); if (i < 0 || find(b) >= 0) return -1; sceClibMemcpy(file_name[i], b, (SceSize)len(b) + 1); return 0; }
 int sceIoMkdir(const char *p, SceMode m) { (void)p; (void)m; return 0; }
 /* One folder, Sony's, with two pictures and something else. */
 #define SONYS "vs0:app/NPXS10015/sce_sys/livearea/contents"
@@ -141,20 +143,18 @@ SONY static int f_colour(W *w, const float *c, void *t, int type, int m, float d
 	return 0;
 }
 static uint32_t heap[24][256] __attribute__((aligned(16)));
-static int made, refs, textured, pool;
-static void *button_texture;
+static int made, refs, pool;
 static void *f_new(uint32_t n) { CHECK(n <= sizeof(heap[0]) && made < 24); return heap[made++]; }
 static void *f_pool(void) { return &pool; }
 static void *f_surface(void *s, void *p, int w, int h, int a, int b, int c, int d, int e) { CHECK(p == &pool && w % 8 == 0 && h > 0 && a == 4 && b == 1 && c == 1 && d == 1 && !e); return s; }
 static int f_copy(void *s, int l, const void *px, int o, int stride, int f) { (void)s; (void)px; CHECK(!l && o == 1 && stride % 32 == 0 && !f); return 0; }
 static int f_ref(void *s) { CHECK(s != 0); return ++refs; }
-static int f_button(void *w, void *const *s, int obj, uint32_t i) { CHECK(w == &button && !obj && !i); button_texture = *s; textured++; return 0; }
 static int never(void) { CHECK(!"a function that isn't meant to be used"); return 0; }
 int taiGetModuleExportFunc(const char *m, uint32_t lib, uint32_t nid, uintptr_t *fn) {
 	(void)m; (void)lib;
 	void *f = nid == 0x004D98CC ? (void *)f_find : nid == 0x6735B503 ? (void *)f_register : nid == 0xB8CA08DA ? (void *)f_child :
 	          nid == 0x627CDA4E ? (void *)f_colour : nid == 0xFC5CD359 ? (void *)f_new : nid == 0xCDE30B64 ? (void *)f_pool :
-	          nid == 0x7C8B2A63 ? (void *)f_surface : nid == 0xE57728C4 ? (void *)f_copy : nid == 0x29FC820B ? (void *)f_ref : nid == 0xC93254D2 ? (void *)f_button : (void *)never;
+	          nid == 0x7C8B2A63 ? (void *)f_surface : nid == 0xE57728C4 ? (void *)f_copy : nid == 0x29FC820B ? (void *)f_ref : (void *)never;
 	*fn = (uintptr_t)f;
 	return 0;
 }
@@ -200,7 +200,6 @@ static void one_at_a_time(void) {
 	if (state(VC_HOME_FILES[HP_BAR]) == VC_TRY) CHECK(!bar_pink());
 	if (state(VC_HOME_FILES[HP_BATTERY]) == VC_TRY) CHECK(battery_picture() == &sony_texture);
 	if (state(VC_HOME_FILES[HP_COPY]) == VC_TRY) CHECK(entry < 0 && find(VC_SONY "/bg0.png") < 0);
-	if (state(VC_HOME_FILES[HP_CORNER]) == VC_TRY) CHECK(!button_texture);
 }
 
 #define BG SONYS "/bg0.png"
@@ -244,51 +243,76 @@ int test_main(int how) {
 	plugin[PLUGIN_PAGES / 4] = (uint32_t)pages;
 	plugin[PLUGIN_PAGES / 4 + 1] = 1;
 	save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=1\n");
-	put(VC_CORNER, 0, VC_CORNER_W * VC_CORNER_H * 4);
 	put(VC_CELLS, 0, VC_CELL_W * VC_CELL_H * VC_CELL_N * 4);
 	put(BG, "SONY", 4);
 	put(SONYS "/default_gate.png", "GATE", 4);
 
 	if (how == 'F') { /* the last start froze on the battery: that one off, the new ones wait, the kept ones go on */
-		states("KK0TTT");
+		states("KK0TT");
 		put(VC_BOOT, "0", 1);
-		CHECK(home_start() == 1 && is("KKFPPP") && state(VC_BOOT) == '1');
+		CHECK(home_start() == 1 && is("KKFPP") && state(VC_BOOT) == '1');
 		texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
 		battery_picture();
 		run(100);
-		CHECK(icons_pink() && bar_pink() && battery_picture() == &sony_texture && !button_texture && !made && hooks_n == 1);
-		CHECK(is("KKFPPP") && state(VC_BOOT) == '0' && find(VC_SONY "/bg0.png") < 0);
-		states("KKTTPT"); /* saved again */
+		CHECK(icons_pink() && bar_pink() && battery_picture() == &sony_texture && !made && hooks_n == 1);
+		CHECK(is("KKFPP") && state(VC_BOOT) == '0' && find(VC_SONY "/bg0.png") < 0);
+		states("KKTTP"); /* saved again */
 		save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=2\n");
 		run(8);
-		CHECK(is("KK0TPT") && battery_picture() == heap[2]);
+		CHECK(is("KK0TP") && battery_picture() == heap[2]);
 		goto end;
 	}
 	if (how == 'B') { /* a kept part freezes the start, twice in a row */
-		states("KKKKKK");
+		states("KKKKK");
 		CHECK(home_start() == 1 && state(VC_BOOT) == '1');
 		CHECK(home_start() == 1 && state(VC_BOOT) == '2');
 		hooks_n = 0;
-		CHECK(home_start() == 0 && !hooks_n && is("KKKKKK"));
+		CHECK(home_start() == 0 && !hooks_n && is("KKKKK"));
 		goto end;
 	}
 	if (how == '-' || how == 'P') { /* nothing wanted, or only what waits */
-		states(how == 'P' ? "PFP-P-" : "------");
+		states(how == 'P' ? "PFP-P" : "-----");
 		CHECK(home_start() == 0 && !hooks_n && state(VC_BOOT) == '-');
 		goto end;
 	}
 	if (how == 'X') {
-		states("TTTTTT");
+		states("TTTTT");
 		put(VC_BOOT, "0", 1);
 		read_only = 1;
 		CHECK(home_start() == 0 && !hooks_n);
 		goto end;
 	}
+	if (how == 'W') { /* came through, and nobody has answered yet: goes on all the same */
+		put(VC_LIVE "/bg0.png", "PINK", 4);
+		put(VC_LOG_HOME, "BEFORE", 6);
+		put(VC_LOG_BEFORE, "OLDER", 5);
+		states("WWWKW");
+		CHECK(home_start() == 1 && !sceClibStrncmp(file_data[find(VC_LOG_BEFORE)], "BEFORE", 6));
+		texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
+		battery_picture();
+		run(60);
+		CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && is("WWWKW") && state(VC_BOOT) == '0');
+		page_checks();
+		goto end;
+	}
+	if (how == 'O') { /* turned off in the app while it was being tried */
+		states("T----");
+		CHECK(home_start() == 1);
+		texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
+		battery_picture();
+		run(33);
+		CHECK(is("0----") && icons_pink());
+		states("-----");
+		save("settings=E647B6\nsaved=2\n");
+		run(40);
+		CHECK(is("-----") && RGB(clock) == 0xFFFFFF);
+		goto end;
+	}
 	if (how == 'K') {
 		put(VC_LIVE "/bg0.png", "PINK", 4);
-		states("KKKKKK");
+		states("KKKKK");
 	} else
-		states("TTTTT-");
+		states("TTTT-");
 	CHECK(home_start() == 1 && hooks_n == 1); /* one hook, and nothing else yet */
 	texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
 	CHECK(texture(&got, plugin, id) == &got && got == &sony_texture && !callback);
@@ -297,11 +321,11 @@ int test_main(int how) {
 	CHECK(!painted && !made && hooks_n == 1); /* hands off at first */
 	if (how == 'K') {
 		run(3);
-		CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && button_texture == heap[5] && made == 6);
+		CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && made == 5);
 		CHECK(near(RGB(wifi), 0xE538B1) && near(RGB(house), 0xE538B1) && ALPHA(house) == 0.8f && ALPHA(root) == 0.6f && painted == 4);
 		page_checks();
 		run(60);
-		CHECK(is("KKKKKK") && state(VC_BOOT) == '0' && made == 6 && painted == 4 && find(VC_SONY "/bg0.png") < 0);
+		CHECK(is("KKKKK") && state(VC_BOOT) == '0' && made == 5 && painted == 4 && find(VC_SONY "/bg0.png") < 0);
 		float grey[4] = {1, 1, 1, 1};
 		colour_core(&clock, grey); /* Sony sets it again */
 		run(1);
@@ -309,15 +333,21 @@ int test_main(int how) {
 		int before = refs;
 		battery_picture();
 		CHECK(refs == before + 1); /* one count for the one who asked */
-		states("K----K");
+		save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=9\n");
+		run(4);
+		CHECK(made == 5); /* the same battery: no new textures */
+		put(VC_CELLS, 0, VC_CELL_W * VC_CELL_H * VC_CELL_N * 4);
+		save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=10\n");
+		run(4);
+		CHECK(made == 10 && battery_picture() == heap[7]);
+		states("K---K");
 		save("icons=00FF00\nsaved=2\n"); /* changed in the app: seen without a restart */
 		run(4);
 		CHECK(near(RGB(clock), 0x00FF00) && RGB(root) == 0xFFFFFF && ALPHA(root) == 0.6f && battery_picture() == &sony_texture);
-		int t = textured;
-		states("------");
+		states("-----");
 		gone(VC_CONFIG); /* back to normal */
 		run(4);
-		CHECK(RGB(clock) == 0xFFFFFF && near(RGB(house), 0xF6F6F6) && near(RGB(wifi), 0xF6F6F6) && ALPHA(house) == 0.8f && textured == t);
+		CHECK(RGB(clock) == 0xFFFFFF && near(RGB(house), 0xF6F6F6) && near(RGB(wifi), 0xF6F6F6) && ALPHA(house) == 0.8f);
 		((OpenHook)hooked("ScePaf", 0x6C60AC61))(BG, SCE_O_RDONLY, 0);
 		CHECK(!sceClibStrcmp(last_open, BG));
 		int p = painted;
@@ -326,33 +356,33 @@ int test_main(int how) {
 		goto end;
 	}
 	run(15);
-	CHECK(!painted && !made && state(VC_BOOT) == '1' && is("TTTTT-"));
+	CHECK(!painted && !made && state(VC_BOOT) == '1' && is("TTTT-"));
 	for (int i = 0; i < 400; i++) { /* a quarter of a second at a time */
 		clock_now += 16667 * 15 - 1;
 		for (int k = 0; k < 15; k++) callback(0);
 		one_at_a_time();
 	}
-	CHECK(is("WWWKW-") && state(VC_BOOT) == '0' && state(VC_SONY_DONE) == '2');
-	CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && button_texture == heap[5] && made == 6 && hooks_n == 1);
+	CHECK(is("WWWK-") && state(VC_BOOT) == '0' && state(VC_SONY_DONE) == '2');
+	CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && made == 5 && hooks_n == 1);
 	CHECK(RGB(battery) != 0xE538B1 && RGB(fill) == 0xFFFFFF && RGB(button) == 0xFFFFFF && ALPHA(dots) == 0 && ALPHA(status) == 0);
 	int c = find(VC_SONY "/bg0.png"), g = find(VC_SONY "/default_gate.png");
 	CHECK(c >= 0 && g >= 0 && file_size[c] == 4 && !sceClibStrncmp(file_data[c], "SONY", 4) && !sceClibStrncmp(file_data[g], "GATE", 4));
 	CHECK(find(VC_SONY "/template.xml") < 0 && !sceClibStrncmp(file_data[find(BG)], "SONY", 4));
 
 	put(VC_LIVE "/bg0.png", "PINK", 4); /* the app: the rest kept, now the page */
-	states("KKKKKT");
+	states("KKKKT");
 	save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=3\n");
 	run(5);
-	CHECK(is("KKKKK0"));
+	CHECK(is("KKKK0"));
 	run(20);
-	CHECK(is("KKKKKT")); /* not opened yet: nothing to tell */
+	CHECK(is("KKKKT")); /* not opened yet: nothing to tell */
 	page_checks();
-	CHECK(is("KKKKK0")); /* off again while it opens for the first time */
+	CHECK(is("KKKK0")); /* off again while it opens for the first time */
 	run(14);
-	CHECK(is("KKKKKW"));
+	CHECK(is("KKKKW"));
 	page_checks();
 	run(30);
-	CHECK(is("KKKKKW"));
+	CHECK(is("KKKKW"));
 end:
 	num(checks);
 	out(" checks, ");

@@ -1,13 +1,14 @@
 # PSVITA-tricks: Vita Colours
 
 An app for a hacked PS Vita that recolours the **Settings** app and its page on the home screen, the **clock and small
-icons**, the **bar** at the top, the **battery**, and swaps the **corner icon** and the picture beside **User's Guide** for
-ours or your own. Made for firmware 3.74.
+icons**, the **bar** at the top, the **battery**, and swaps the picture beside **User's Guide** for ours or your own. Made for firmware 3.74.
 
-**Status: version 0.4.** The Settings app, clock and icons are confirmed on a real Vita (3.74). The rest is new: the app
-tries those parts one at a time and switches off one that freezes. The passcode screen is planned.
+**Status: version 0.5.** On a real Vita (3.74) the Settings app, clock, icons and battery work. Settings' page changed too,
+but the Vita froze or was turned off soon after, so it is still on trial. The top bar hasn't been tried on a real Vita yet.
+The app tries new parts one at a time and switches off one that freezes. The passcode screen is planned.
 
-**Don't use version 0.2:** it froze a real Vita's home screen.
+**Don't use versions 0.2 to 0.4:** they could change the icon in the top right corner, and that froze a real Vita's home
+screen twice. It is left out now.
 
 ## Install or update
 
@@ -22,18 +23,20 @@ tries those parts one at a time and switches off one that freezes. The passcode 
 
 1. After running your hack, wait two minutes on the home screen. Nothing happens for 30 seconds, then one new part starts
    about every 12 seconds. Each is switched off on the card before it starts.
-2. Open Vita Colours. It asks whether to keep the parts that came through. Only those come back after a restart.
+2. Open Vita Colours. It asks whether to keep the parts that came through. They come back after a restart
+   unless you turn them off.
 3. If you chose a Settings colour, the app then says when to open Settings' page on the home screen. That page is last, as
    its pictures have to be copied and recoloured first.
 
 If the home screen freezes, hold power for 30 seconds, turn it on and run the hack again. The part that froze is off, and
-nothing else new is tried until you press **X** in the app again. If two starts in a row don't last half a minute, everything
+nothing else new is tried until you press **X** in the app again. Turning the Vita off during the test counts as a freeze too.
+To try such a part once more, use **Undo all** and set it up again. Don't take screenshots while parts are being tried. If two starts in a row don't last half a minute, everything
 on the home screen stays off.
 
 ## Your own pictures
 
-Save a PNG or JPEG in the Vita's browser, or copy it to `ux0:data/VitaColours`. It then appears under **Corner icon** and
-**Guide icon** in the app, after ours.
+Save a PNG or JPEG in the Vita's browser, or copy it to `ux0:data/VitaColours`. It then appears under **Guide icon** in
+the app, after ours. It can be up to 4096 pixels wide and high.
 
 ## Undo
 
