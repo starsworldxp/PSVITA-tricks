@@ -33,7 +33,7 @@ int main(void) {
 	round_trip("*NPXS10016\nur0:tai/henkaku.suprx");
 
 	char *a = taiconfig_add(stock);
-	CHECK(!strcmp(a, "# comment\n*KERNEL\nur0:tai/a.skprx\n\n*main\nur0:tai/henkaku.suprx\n"
+	CHECK(!strcmp(a, "# comment\n*KERNEL\nur0:tai/a.skprx\n\n*main\nur0:tai/henkaku.suprx\n" VC_PLUGIN "\n"
 	                 "*NPXS10015\nur0:tai/henkaku.suprx\n" VC_PLUGIN "\n*NPXS10016\nur0:tai/henkaku.suprx\n" VC_PLUGIN "\n"));
 	free(a);
 	/* A section the app made, that someone has since put a plugin in, stays. */
@@ -41,12 +41,23 @@ int main(void) {
 	CHECK(!strcmp(a, "*NPXS10015\nur0:tai/other.suprx\n"));
 	free(a);
 	/* A line turned off, or under another app, doesn't count. */
-	CHECK(!taiconfig_has("*NPXS10015\n#" VC_PLUGIN "\n*NPXS10016\n" VC_PLUGIN "\n"));
+	CHECK(!taiconfig_has("*main\n" VC_PLUGIN "\n*NPXS10015\n#" VC_PLUGIN "\n*NPXS10016\n" VC_PLUGIN "\n"));
 	CHECK(!taiconfig_has("*main\n" VC_PLUGIN "\n"));
+	/* Version 0.1's lines, without the home screen: added, and all gone after. */
+	const char *v1 = "*main\nur0:tai/henkaku.suprx\n# added by Vita Colours\n*NPXS10015\n" VC_PLUGIN "\n# added by Vita Colours\n*NPXS10016\n" VC_PLUGIN "\n";
+	CHECK(!taiconfig_has(v1));
+	a = taiconfig_add(v1);
+	CHECK(taiconfig_has(a));
+	char *r = taiconfig_remove(a);
+	CHECK(!strcmp(r, "*main\nur0:tai/henkaku.suprx\n"));
+	free(a);
+	free(r);
 
 	uint32_t c = 0;
-	CHECK(vc_parse_colour("settings=1a2B3c\n", &c) && c == 0x1A2B3C);
-	CHECK(!vc_parse_colour("settings=12345", &c) && !vc_parse_colour("", &c));
+	CHECK(vc_colour("settings=1a2B3c\n", VC_SETTINGS, &c) && c == 0x1A2B3C);
+	CHECK(vc_colour("settings=1a2B3c\nguide=ux0:data/bar=1.png\nbar=0000ff\n", VC_BAR, &c) && c == 0xFF);
+	CHECK(!vc_colour("settings=12345", VC_SETTINGS, &c) && !vc_colour("", VC_SETTINGS, &c));
+	CHECK(!vc_colour("settings=123456\nicon=123456", VC_ICONS, &c) && !vc_colour("bar", VC_BAR, &c));
 	printf(bad ? "%d failed\n" : "all config checks passed\n", bad);
 	return bad != 0;
 }

@@ -1,0 +1,38 @@
+"""Makes pictures to test with, and checks what test_picture made of them.
+make_samples.py FOLDER, then test_picture FOLDER, then make_samples.py FOLDER check"""
+import sys
+from PIL import Image, ImageDraw
+d = sys.argv[1]
+if len(sys.argv) == 2:
+    im = Image.new("RGB", (280, 158))
+    p = im.load()
+    for y in range(158):
+        for x in range(280):
+            f = max(0.15, 1 - ((x - 140) ** 2 + (y - 79) ** 2) / 26000)
+            p[x, y] = (int((170 - x * 0.4) * f), int(190 * f), 5)
+    q = ImageDraw.Draw(im)
+    q.rectangle((10, 10, 40, 40), fill=(255, 251, 224))   # cream
+    q.rectangle((50, 10, 80, 40), fill=(220, 60, 30))     # red
+    q.rectangle((90, 10, 120, 40), fill=(128, 128, 128))  # grey
+    im.save(d + "/page24.png")
+    im.quantize(256).save(d + "/page8.png")
+    a = im.convert("RGBA")
+    a.putpixel((0, 0), (0, 200, 0, 0))
+    a.save(d + "/page32.png")
+    s = Image.new("RGB", (400, 300), "white")
+    ImageDraw.Draw(s).ellipse((100, 50, 300, 250), fill="white", outline="black", width=8)
+    s.save(d + "/sticker.jpg", quality=80)
+else:
+    for n in ("page8", "page24", "page32"):
+        a, b = (Image.open(f"{d}/{k}{n}.png").convert("RGBA") for k in ("", "pink_"))
+        b.load()
+        near = lambda u, v, by: max(abs(i - j) for i, j in zip(u, v)) <= by
+        for spot in ((25, 25), (65, 25), (105, 25)):
+            assert near(a.getpixel(spot), b.getpixel(spot), 8), (n, spot, b.getpixel(spot))
+        assert near(b.getpixel((140, 79)), (0xE6, 0x47, 0xB6, 255), 30), (n, b.getpixel((140, 79)))
+        assert sum(b.getpixel((2, 150))[:3]) < sum(b.getpixel((140, 79))[:3]) * 0.6, n
+        for x in range(0, 280, 3):
+            for y in range(45, 158, 3):
+                r, g, bl, _ = b.getpixel((x, y))
+                assert not (g > r and g > bl), (n, x, y, r, g, bl)
+    print("pictures look right")

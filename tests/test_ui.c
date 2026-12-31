@@ -1,15 +1,18 @@
 /* Draws each screen to a .ppm in the folder given, and tries the buttons. */
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "../app/picture.h"
 #include "../app/ui.h"
 
 static uint32_t px[SCREEN_W * SCREEN_H];
+static Ui ui;
 
-static void shot(const Ui *ui, const char *dir, const char *name) {
+static void shot(const char *dir, const char *name) {
 	char path[256];
-	ui_draw(ui, px, SCREEN_W);
+	ui_draw(&ui, px, SCREEN_W);
 	snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
 	FILE *f = fopen(path, "wb");
 	assert(f);
@@ -19,32 +22,70 @@ static void shot(const Ui *ui, const char *dir, const char *name) {
 	fclose(f);
 }
 
+static void thumbs(void) {
+	static unsigned char file[200000];
+	FILE *f = fopen("app/art/kitty.png", "rb");
+	assert(f);
+	int len = (int)fread(file, 1, sizeof(file), f), w, h;
+	fclose(f);
+	unsigned char *cat = picture_open(file, len, &w, &h);
+	assert(cat);
+	picture_fit(ui.thumb[1], THUMB, 0, 0, THUMB, THUMB, cat, w, h);
+	picture_heart(ui.thumb[0], THUMB, ui_heart(&ui));
+	free(cat);
+}
+
 int main(int argc, char **argv) {
 	const char *dir = argc > 1 ? argv[1] : ".";
-	Ui ui;
 	ui_init(&ui);
-	strcpy(ui.message, "Pick a colour, then press X to save it.");
+	strcpy(ui.message, "Pick what to change with L and R, then a colour or picture. Press X to save.");
+	shot(dir, "first");
 	for (int i = 0; i < 40; i++) /* never off the palette */
 		ui_key(&ui, (Key[]){K_UP, K_LEFT, K_DOWN, K_RIGHT}[i / 10]);
-	assert(ui.at == PALETTE_N - 1);
-	assert(ui_touch(&ui, 440 + 60 + 5, 124 + 5) == DO_NOTHING && ui.at == 1);
-	shot(&ui, dir, "main");
+	assert(ui.at == PALETTE_N - 1 && ui.on[VC_SETTINGS] && !ui.on[VC_ICONS]);
+	assert(ui_touch(&ui, 440 + 60 + 5, 178 + 5) == DO_NOTHING && ui.at == 1);
+	uint32_t was = ui.colour[VC_SETTINGS];
 	assert(ui_key(&ui, K_CROSS) == DO_SAVE);
+	ui_key(&ui, K_R); /* each part has its own colour */
+	ui_key(&ui, K_DOWN);
+	assert(ui.part == VC_ICONS && ui.on[VC_ICONS] && ui.colour[VC_SETTINGS] == was);
+	ui_key(&ui, K_CIRCLE);
+	assert(!ui.on[VC_ICONS]);
+	ui_key(&ui, K_L);
+	ui_key(&ui, K_L); /* round to the last */
+	assert(ui.part == P_GUIDE);
+	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == MAIN); /* no colour to tune */
+	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
+	strcpy(ui.file[1], "nofolder.jpg");
+	ui.files = 2;
+	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice[1] == CHOICE_FILE + 1);
+	assert(ui_key(&ui, K_RIGHT) == DO_PICTURE && ui.choice[1] == CHOICE_SONY);
+	assert(ui_touch(&ui, 440 + 430, 200) == DO_PICTURE && ui.choice[1] == CHOICE_OURS);
+	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.on[VC_BAR] && ui.choice[0] == CHOICE_OURS);
+	thumbs();
+	shot(dir, "guide");
+	ui.choice[1] = CHOICE_FILE;
+	ui.bad[1] = 1;
+	shot(dir, "badfile");
+	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.choice[1] == CHOICE_FILE); /* keeps someone's own */
+	assert(ui_key(&ui, K_CIRCLE) == DO_PICTURE && ui.choice[1] == CHOICE_SONY);
+	assert(ui_touch(&ui, 40, 70) == DO_NOTHING && ui.part == VC_SETTINGS);
+	shot(dir, "main");
 	ui_key(&ui, K_SQUARE);
 	for (int i = 0; i < 60; i++)
 		ui_key(&ui, K_RIGHT);
-	assert(ui.mode == TUNE && ui.colour >> 16 == 0xFF);
-	assert(ui_touch(&ui, 480, 200) == DO_NOTHING && !(ui.colour & 0xFF00));
-	shot(&ui, dir, "tune");
+	assert(ui.mode == TUNE && ui.colour[0] >> 16 == 0xFF);
+	assert(ui_touch(&ui, 480, 250) == DO_NOTHING && !(ui.colour[0] & 0xFF00));
+	shot(dir, "tune");
 	ui_key(&ui, K_CIRCLE);
-	assert(ui_touch(&ui, 500, 500) == DO_NOTHING && ui.mode == CONFIRM); /* asks first */
-	shot(&ui, dir, "confirm");
+	assert(ui_touch(&ui, 700, 500) == DO_NOTHING && ui.mode == CONFIRM); /* asks first */
+	shot(dir, "confirm");
 	assert(ui_key(&ui, K_CIRCLE) == DO_NOTHING && ui.mode == MAIN);
 	ui_key(&ui, K_TRIANGLE);
 	assert(ui_key(&ui, K_CROSS) == DO_RESTORE);
-	assert(ui_key(&ui, K_R) == DO_REPORT);
-	strcpy(ui.report, "Vita Colours 0.1, colour 0277BD\npaf ready: 0x00040001\n0 5E9535B3 scene 960x544 col FFFFFFFF show 100\n");
-	shot(&ui, dir, "report");
+	assert(ui_key(&ui, K_START) == DO_REPORT);
+	strcpy(ui.report, "Vita Colours 0.2 in the home screen\npaf ready: texture 00040001, open 00040003 00040005, look 00040007\n");
+	shot(dir, "report");
 	puts("all screen checks passed");
 	return 0;
 }

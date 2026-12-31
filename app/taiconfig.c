@@ -6,8 +6,8 @@
 
 #include "../shared.h"
 
-/* Settings, and Settings as other apps open it. */
-static const char *const SECTIONS[] = {"NPXS10015", "NPXS10016"};
+/* The home screen, Settings, and Settings as other apps open it. */
+static const char *const SECTIONS[] = {"main", "NPXS10015", "NPXS10016"};
 #define MARK "# added by Vita Colours"
 
 typedef struct {
