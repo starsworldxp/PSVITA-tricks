@@ -3,13 +3,13 @@
 #define VC_SHARED_H
 #include <stdint.h>
 
-#define VC_VERSION "0.6"
+#define VC_VERSION "0.7"
 #define VC_DIR "ur0:data/vitacolours"
 #define VC_CONFIG VC_DIR "/settings.cfg"
 #define VC_GUARD VC_DIR "/guard"            /* Settings: starts in a row that didn't last */
-#define VC_SONY VC_DIR "/sony"     /* copies of the pictures on Settings' page, made by the home screen */
-#define VC_SONY_DONE VC_SONY "/done"
-#define VC_LIVE VC_DIR "/livearea" /* the same, recoloured by the app */
+/* Folders of pictures for Settings' page, until 0.6: only to be deleted. */
+#define VC_OLD_SONY VC_DIR "/sony"
+#define VC_OLD_LIVE VC_DIR "/livearea"
 #define VC_CELLS VC_DIR "/battery.raw"   /* the battery, empty to full, one after the other */
 #define VC_CELL_W 48 /* red, green, blue, alpha; the sizes are Sony's own */
 #define VC_CELL_H 28
@@ -17,12 +17,14 @@
 
 /* The home screen's half, in parts that are each tried on their own, in this
  * order. A part has a file of one letter; no file: the part isn't wanted. */
-enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COPY, HP_PAGE, HP_COUNT };
+enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COUNT };
 static const char *const VC_HOME_FILES[HP_COUNT] = {
-	VC_DIR "/part_icons", VC_DIR "/part_bar", VC_DIR "/part_battery", VC_DIR "/part_copy", VC_DIR "/part_page"};
-/* Up to 0.5. Other names now, so that an older plugin, which runs on until the
- * restart after an update, doesn't start on parts meant for the new one. */
-#define VC_OLD_FILES {VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_page"}
+	VC_DIR "/try_icons", VC_DIR "/try_bar", VC_DIR "/try_battery"};
+/* Names used by 0.6 and by 0.4 and 0.5. They change with a new plugin, so that the older
+ * one, which runs on until the restart, doesn't start on parts meant for the new one. */
+#define VC_OLD_FILES { \
+	{VC_DIR "/part_icons", VC_DIR "/part_bar", VC_DIR "/part_battery"}, \
+	{VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery"}}
 #define VC_TRY 'T'    /* the app: try it once */
 #define VC_OFF '0'    /* being tried: written before it starts, so still there after a freeze */
 #define VC_FROZE 'F'  /* was still OFF at the next start: stays off */

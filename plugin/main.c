@@ -77,7 +77,7 @@ static void paint(void *w, uint32_t page) {
 		return;
 	int rc = ((SetTextureFn)paf[F_SET_TEXTURE].fn)(w, &flat, 0, 0);
 	if (rc >= 0 && (c >> 8) != 0xFFFFFF)
-		set_colour(w, 0xFFFFFF, (float)(c & 0xFF) / 255.0f);
+		set_rgb(w, 0xFFFFFF);
 	for (int i = 0; i < done_n; i++)
 		if (done_ids[i] == (page ^ id))
 			return;
@@ -216,12 +216,12 @@ static void plugin_loading(const void *param) {
 
 static void sync_hook(const void *param, void *cb, int option) {
 	plugin_loading(param);
-	TAI_CONTINUE(void, refs[H_SYNC], param, cb, option);
+	TAI_CONTINUE(void, ready(&refs[H_SYNC]), param, cb, option);
 }
 
 static void async_hook(const void *param, void *cb, int option) {
 	plugin_loading(param);
-	TAI_CONTINUE(void, refs[H_ASYNC], param, cb, option);
+	TAI_CONTINUE(void, ready(&refs[H_ASYNC]), param, cb, option);
 }
 
 static void paf_ready(void) {
@@ -233,7 +233,7 @@ static void paf_ready(void) {
 }
 
 static int sysmodule_hook(int id, SceSize args, void *argp, const void *opt) {
-	int rc = TAI_CONTINUE(int, refs[H_SYSMODULE], id, args, argp, opt);
+	int rc = TAI_CONTINUE(int, ready(&refs[H_SYSMODULE]), id, args, argp, opt);
 	if (rc >= 0 && (uint32_t)id == 0x80000008u) /* PAF */
 		paf_ready();
 	return rc;
@@ -241,7 +241,7 @@ static int sysmodule_hook(int id, SceSize args, void *argp, const void *opt) {
 
 /* In case PAF came some other way: by now it is certainly there. */
 static SceUID module_hook(const char *path, SceSize args, void *argp, int flags, void *opt, int *status) {
-	SceUID rc = TAI_CONTINUE(SceUID, refs[H_MODULE], path, args, argp, flags, opt, status);
+	SceUID rc = TAI_CONTINUE(SceUID, ready(&refs[H_MODULE]), path, args, argp, flags, opt, status);
 	if (rc >= 0 && uids[H_SYNC] < 0 && uids[H_ASYNC] < 0)
 		paf_ready();
 	return rc;

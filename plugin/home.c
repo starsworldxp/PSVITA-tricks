@@ -1,6 +1,6 @@
 /*
  * Vita Colours in the home screen (SceShell): the status bar's text and icons,
- * its background, the battery, and the pictures on Settings' page.
+ * its background, and the battery.
  *
  * Version 0.2 froze a real Vita here; 0.3 did only the icons and worked. So:
  * - the home screen is left alone for its first 15 seconds;
@@ -8,27 +8,20 @@
  *   other, and each is switched off on the card before it starts, so if one
  *   freezes the home screen it is off at the next start and nothing else new
  *   is tried until the person saves again;
- * - Sony's code is only hooked while the home screen starts, never while it runs:
- *   other threads could be going through the very function being changed;
- * - a widget that is fading is left alone, as setting its colour ends the fade
- *   and Sony's code may be waiting for that (a screenshot makes things fade);
+ * - only SceShell's own imports are hooked: see paf.h for why;
+ * - a widget that is fading is left alone;
  * - the icon in the corner is left alone: giving it a picture froze 0.4 too;
  * - a start that doesn't last counts, and after two in a row nothing runs.
  *
- * Colours are set on Sony's own widgets, in memory. For the pictures, opening
- * one of Settings' page is answered with the recoloured copy, if there is one:
- * Sony's file is only read.
- *
- * The parts of the status bar were learned from shoui520/psp2.
+ * Colours are set on Sony's own widgets, in memory. The parts of the status bar
+ * were learned from shoui520/psp2.
  */
 #include "paf.h"
 
-#include <psp2/io/dirent.h>
 #include <psp2/kernel/processmgr.h>
 
 #define NID_GET_TEXTURE 0x38FFFE8E /* Plugin::GetTexture(IDParam const &) */
 #define ID_PARAM_HASH 12
-#define LIB_KERNEL 0xCAE9ACE6
 
 #define PAGE_INFOBAR 0xFFD7E3F0u
 #define INFORMATION_BAR 0x3A375CEFu
@@ -66,7 +59,7 @@ static int state_write(const char *path, char c) {
 	return ok && state_read(path) == c;
 }
 
-static const char *const PART[HP_COUNT] = {"icons", "bar", "battery", "copy", "page"};
+static const char *const PART[HP_COUNT] = {"icons", "bar", "battery"};
 static char want[HP_COUNT];           /* the states, as last read */
 static volatile int on[HP_COUNT];     /* the parts running now */
 
@@ -199,7 +192,7 @@ static void tint(void *w, int set, uint32_t rgb) {
 		sony[sony_n++].rgb = is;
 		log_line("colouring %08X, was %06X, alpha %d", (unsigned)id, (unsigned)is, (int)(alpha * 100));
 	}
-	set_colour(w, rgb, alpha);
+	set_rgb(w, rgb);
 	if (first)
 		log_line("  done, now %06X", (unsigned)widget_rgb(w));
 }
@@ -275,136 +268,9 @@ static void paint_bar(void) {
 	}
 }
 
-/* ---- the pictures on Settings' page: opened from our copies ---- */
-
-enum { H_TEXTURE, H_SYSMODULE, H_OPEN, H_ASYNC, H_STAT, H_SHELL_OPEN, H_SHELL_ASYNC, H_SHELL_STAT, H_COUNT };
+enum { H_TEXTURE, H_SYSMODULE, H_COUNT };
 static tai_hook_ref_t refs[H_COUNT];
-static SceUID uids[H_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1};
-static volatile int page_new, page_hit; /* not yet come through; a copy has been opened */
-static SceInt64 page_hit_at;
-
-/* Its answer isn't on the stack: Sony's threads may have little of it, and one kind of
- * opening goes on after it has returned. */
-static const char *swap(const char *path, int opening) {
-	static char bufs[16][160];
-	static unsigned turn;
-	static int logged;
-	const int size = sizeof(bufs[0]);
-	SceIoStat st;
-	if (!on[HP_PAGE] || !path || !sceClibStrstr(path, "NPXS10015/") || !sceClibStrstr(path, "livearea/contents/"))
-		return path;
-	const char *name = sceClibStrrchr(path, '/') + 1;
-	if (!name[0])
-		return path;
-	char *buf = bufs[__atomic_fetch_add(&turn, 1, __ATOMIC_SEQ_CST) % 16];
-	sceClibSnprintf(buf, size, "%s/%s", VC_LIVE, name);
-	sceClibMemset(&st, 0, sizeof(st));
-	int there = sceIoGetstat(buf, &st) >= 0 && st.st_size > 0 && !(st.st_mode & SCE_S_IFDIR);
-	if (opening && __atomic_fetch_add(&logged, 1, __ATOMIC_SEQ_CST) < 12)
-		log_line("open %s: %s", name, there ? "ours" : "Sony's");
-	if (!there)
-		return path;
-	if (opening && page_new && !__atomic_exchange_n(&page_hit, 1, __ATOMIC_SEQ_CST)) {
-		int ok = state_write(VC_HOME_FILES[HP_PAGE], VC_OFF);
-		page_hit_at = sceKernelGetSystemTimeWide();
-		if (!ok) {
-			on[HP_PAGE] = 0;
-			return path;
-		}
-	}
-	return buf;
-}
-
-#define OPEN_HOOK(name, h) \
-	static SceUID name(const char *path, int flags, SceMode mode) { \
-		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, 1), flags, mode); \
-	}
-#define ASYNC_HOOK(name, h) \
-	static SceUID name(const char *path, int flags, SceMode mode, void *opt) { \
-		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, 1), flags, mode, opt); \
-	}
-#define STAT_HOOK(name, h) \
-	static int name(const char *path, SceIoStat *st) { \
-		return TAI_CONTINUE(int, refs[h], swap(path, 0), st); \
-	}
-OPEN_HOOK(open_hook, H_OPEN)
-OPEN_HOOK(shell_open_hook, H_SHELL_OPEN)
-ASYNC_HOOK(async_hook, H_ASYNC)
-ASYNC_HOOK(shell_async_hook, H_SHELL_ASYNC)
-STAT_HOOK(stat_hook, H_STAT)
-STAT_HOOK(shell_stat_hook, H_SHELL_STAT)
-
-static int files_hooked;
-static void hook_files(void) {
-	static const struct { int h; const char *module; uint32_t nid; const void *fn; } F[] = {
-		{H_OPEN, "ScePaf", 0x6C60AC61, open_hook}, {H_ASYNC, "ScePaf", 0x6A7EA9FD, async_hook}, {H_STAT, "ScePaf", 0xBCA5B623, stat_hook},
-		{H_SHELL_OPEN, "SceShell", 0x6C60AC61, shell_open_hook}, {H_SHELL_ASYNC, "SceShell", 0x6A7EA9FD, shell_async_hook},
-		{H_SHELL_STAT, "SceShell", 0xBCA5B623, shell_stat_hook}};
-	files_hooked = 1;
-	for (unsigned i = 0; i < sizeof(F) / sizeof(F[0]); i++) {
-		uids[F[i].h] = taiHookFunctionImport(&refs[F[i].h], F[i].module, LIB_KERNEL, F[i].nid, F[i].fn);
-		if (uids[F[i].h] < 0)
-			log_line("file hook %d: %08X", i, (unsigned)uids[F[i].h]);
-	}
-}
-
-/* ---- copying Sony's pictures, which the app may not read, a little at a time ---- */
-
-/* 1 when finished. */
-static int copy_step(void) {
-	static const char *const FROM[] = {"ur0:appmeta/NPXS10015/livearea/contents", "vs0:app/NPXS10015/sce_sys/livearea/contents"};
-	static char buf[32 * 1024];
-	static int from = -1, seen, copied;
-	static SceUID dir = -1, in = -1, out = -1;
-	char path[320];
-	if (in >= 0) {
-		int n = sceIoRead(in, buf, sizeof(buf));
-		if (n > 0 && sceIoWrite(out, buf, n) == n)
-			return 0;
-		copied += n == 0;
-		if (n)
-			log_line("  stopped, 0x%08X", (unsigned)n);
-		sceIoClose(in);
-		sceIoClose(out);
-		in = out = -1;
-		return 0;
-	}
-	if (dir < 0) {
-		if (from < 0)
-			sceIoMkdir(VC_SONY, 0777);
-		if (++from == 2) {
-			char c = (char)('0' + (copied > 9 ? 9 : copied));
-			log_line("copied %d of Sony's pictures", copied);
-			from = -1;
-			state_write(VC_SONY_DONE, c);
-			return 1;
-		}
-		dir = sceIoDopen(FROM[from]);
-		seen = 0;
-		log_line("folder %s: %08X", FROM[from], (unsigned)dir);
-		return 0;
-	}
-	SceIoDirent e;
-	sceClibMemset(&e, 0, sizeof(e));
-	if (++seen > 60 || sceIoDread(dir, &e) <= 0) {
-		sceIoDclose(dir);
-		dir = -1;
-		return 0;
-	}
-	const char *dot = sceClibStrrchr(e.d_name, '.');
-	if (!dot || sceClibStrcmp(dot, ".png") || e.d_stat.st_size > 4 * 1024 * 1024)
-		return 0;
-	sceClibSnprintf(path, sizeof(path), "%s/%s", FROM[from], e.d_name);
-	in = sceIoOpen(path, SCE_O_RDONLY, 0);
-	sceClibSnprintf(path, sizeof(path), "%s/%s", VC_SONY, e.d_name);
-	out = in >= 0 ? sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666) : -1;
-	log_line("%s %d bytes: %08X %08X", e.d_name, (int)e.d_stat.st_size, (unsigned)in, (unsigned)out);
-	if (out < 0 && in >= 0) {
-		sceIoClose(in);
-		in = -1;
-	}
-	return 0;
-}
+static SceUID uids[H_COUNT] = {-1, -1};
 
 /* ---- one part after the other ---- */
 
@@ -426,32 +292,15 @@ static void passed(int p, char c) {
 }
 
 static void try_parts(void) {
-	static int copying;
-	if (page_new && page_hit && page_hit_at && now - page_hit_at > TRIAL) {
-		page_new = 0;
-		passed(HP_PAGE, VC_WORKED);
-	}
-	if (trial == HP_COPY && copying) {
-		if (copy_step()) {
-			copying = 0;
-			passed(HP_COPY, VC_KEEP);
-			on[HP_COPY] = 0;
-			trial = -1;
-		}
-		return;
-	}
 	if (trial >= 0) {
 		if (now - trial_at < TRIAL)
 			return;
-		if (trial != HP_PAGE)
-			passed(trial, VC_WORKED);
-		else if (!page_hit) /* until the page is opened there is nothing to tell */
-			passed(HP_PAGE, VC_TRY);
+		passed(trial, VC_WORKED);
 		trial = -1;
 		return;
 	}
 	for (int p = 0; p < HP_COUNT; p++) {
-		if (want[p] != VC_TRY || on[p] || (p == HP_PAGE && !files_hooked)) /* that one waits for a restart */
+		if (want[p] != VC_TRY || on[p])
 			continue;
 		if (!state_write(VC_HOME_FILES[p], VC_OFF)) {
 			want[p] = VC_PAUSED;
@@ -459,9 +308,6 @@ static void try_parts(void) {
 		}
 		trial = p;
 		trial_at = now;
-		copying = p == HP_COPY;
-		if (p == HP_PAGE)
-			page_new = 1;
 		start_part(p);
 		return;
 	}
@@ -474,7 +320,7 @@ static void frame(void *arg) {
 	if (++frames % 15 || (now = sceKernelGetSystemTimeWide()) - began < WAIT)
 		return;
 	for (int p = 0; p < HP_COUNT; p++)
-		if ((want[p] == VC_KEEP || want[p] == VC_WORKED) && !on[p] && p != HP_COPY)
+		if ((want[p] == VC_KEEP || want[p] == VC_WORKED) && !on[p])
 			start_part(p);
 	if (frames % 60 == 0)
 		watch_choices();
@@ -495,7 +341,7 @@ static void frame(void *arg) {
 
 /* ---- starting ---- */
 
-static int paf_good, page_at_start;
+static int paf_good;
 
 /* What it returns is a pointer that counts who holds the texture, put where ret says. */
 static void *texture_hook(void **ret, void *plugin, const void *id) {
@@ -523,7 +369,7 @@ static void *texture_hook(void **ret, void *plugin, const void *id) {
 			return ret;
 		}
 	}
-	return TAI_CONTINUE(void *, refs[H_TEXTURE], ret, plugin, id);
+	return TAI_CONTINUE(void *, ready(&refs[H_TEXTURE]), ret, plugin, id);
 }
 
 static void paf_ready(void) {
@@ -531,12 +377,10 @@ static void paf_ready(void) {
 		return;
 	uids[H_TEXTURE] = taiHookFunctionImport(&refs[H_TEXTURE], "SceShell", LIB_TOPLEVEL, NID_GET_TEXTURE, texture_hook);
 	log_line("paf ready: %08X", (unsigned)uids[H_TEXTURE]);
-	if (page_at_start)
-		hook_files();
 }
 
 static int sysmodule_hook(int id, SceSize args, void *argp, const void *opt) {
-	int rc = TAI_CONTINUE(int, refs[H_SYSMODULE], id, args, argp, opt);
+	int rc = TAI_CONTINUE(int, ready(&refs[H_SYSMODULE]), id, args, argp, opt);
 	if (rc >= 0 && (uint32_t)id == 0x80000008u) /* PAF */
 		paf_ready();
 	return rc;
@@ -570,7 +414,6 @@ int home_start(void) {
 		sceIoRename(VC_LOG_HOME, VC_LOG_BEFORE);
 		log_open(VC_LOG_HOME);
 	}
-	page_at_start = state[HP_PAGE] == VC_KEEP || state[HP_PAGE] == VC_WORKED || (state[HP_PAGE] == VC_TRY && froze < 0);
 	log_line("Vita Colours " VC_VERSION " in the home screen, start %d", tries + 1);
 	sceClibMemset(&ti, 0, sizeof(ti));
 	ti.size = sizeof(ti);

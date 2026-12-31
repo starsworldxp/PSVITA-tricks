@@ -4,7 +4,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../app/picture.h"
 #include "../app/ui.h"
 
 static uint32_t px[SCREEN_W * SCREEN_H];
@@ -20,18 +19,6 @@ static void shot(const char *dir, const char *name) {
 	for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
 		fwrite(&px[i], 1, 3, f);
 	fclose(f);
-}
-
-static void thumbs(void) {
-	static unsigned char file[200000];
-	FILE *f = fopen("app/art/kitty.png", "rb");
-	assert(f);
-	int len = (int)fread(file, 1, sizeof(file), f), w, h;
-	fclose(f);
-	unsigned char *cat = picture_open(file, len, &w, &h);
-	assert(cat);
-	picture_fit(ui.thumb, THUMB, 0, 0, THUMB, THUMB, cat, w, h);
-	free(cat);
 }
 
 int main(int argc, char **argv) {
@@ -53,22 +40,9 @@ int main(int argc, char **argv) {
 	assert(!ui.on[VC_ICONS]);
 	ui_key(&ui, K_L);
 	ui_key(&ui, K_L); /* round to the last */
-	assert(ui.part == P_GUIDE);
-	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == MAIN); /* no colour to tune */
-	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
-	strcpy(ui.file[1], "nofolder.jpg");
-	ui.files = 2;
-	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice == CHOICE_FILE + 1);
-	assert(ui_key(&ui, K_RIGHT) == DO_PICTURE && ui.choice == CHOICE_SONY);
-	assert(ui_touch(&ui, 440 + 430, 200) == DO_PICTURE && ui.choice == CHOICE_OURS);
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.on[VC_BAR]);
-	thumbs();
-	shot(dir, "guide");
-	ui.choice = CHOICE_FILE;
-	ui.bad = 1;
-	shot(dir, "badfile");
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.choice == CHOICE_FILE); /* keeps someone's own */
-	assert(ui_key(&ui, K_CIRCLE) == DO_PICTURE && ui.choice == CHOICE_SONY);
+	assert(ui.part == VC_BATTERY);
+	assert(ui_key(&ui, K_SELECT) == DO_NOTHING && ui.on[VC_BAR] && ui.on[VC_BATTERY]);
+	shot(dir, "battery");
 	assert(ui_touch(&ui, 40, 70) == DO_NOTHING && ui.part == VC_SETTINGS);
 	shot(dir, "main");
 	ui_key(&ui, K_SQUARE);
@@ -84,14 +58,14 @@ int main(int argc, char **argv) {
 	ui_key(&ui, K_TRIANGLE);
 	assert(ui_key(&ui, K_CROSS) == DO_RESTORE);
 	ui.mode = ASK;
-	strcpy(ui.asked, "Clock & icons, Top bar, Battery, Settings' page");
+	strcpy(ui.asked, "Clock & icons, Top bar, Battery");
 	assert(ui_key(&ui, K_L) == DO_NOTHING && ui.mode == ASK);
 	shot(dir, "ask");
 	assert(ui_key(&ui, K_CROSS) == DO_KEEP && ui.mode == MAIN);
 	ui.mode = ASK;
 	assert(ui_key(&ui, K_CIRCLE) == DO_DROP);
 	assert(ui_key(&ui, K_START) == DO_REPORT && !ui.reading);
-	strcpy(ui.report, "Vita Colours 0.6, parts WWWK-, start 0\n== home screen\nstarting: battery\n");
+	strcpy(ui.report, "Vita Colours 0.7, parts WWW, start 0\n== home screen\nstarting: battery\n");
 	strcpy(ui.saved_to, "ux0:data/VitaColours/log.txt");
 	char full[CODE_TEXT + 1], over[CODE_TEXT + 40];
 	int n = 0;

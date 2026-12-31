@@ -7,12 +7,10 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/threadmgr.h>
 #include <taihen.h>
 
 #include "../shared.h"
-
-/* Sony's functions take floats in FPU registers. */
-#define SONY __attribute__((pcs("aapcs-vfp")))
 
 #define LIB_TOPLEVEL 0x4D9A9DD0
 #define LIB_WIDGET 0x073F8C68
@@ -20,14 +18,13 @@
 #define LIB_COMMON 0x3C1965CD
 #define LIB_STDC 0xA7D28DAE
 
-enum { F_FIND, F_REGISTER, F_GET_CHILD, F_SET_COLOR, F_SET_TEXTURE, F_PLANE_TYPE,
+enum { F_FIND, F_REGISTER, F_GET_CHILD, F_SET_TEXTURE, F_PLANE_TYPE,
        F_SURFACE, F_COPY, F_ADD_REF, F_POOL, F_NEW, F_COUNT };
 extern struct PafFunction { uint32_t lib, nid; uintptr_t fn; } paf[F_COUNT];
 
 typedef void *(*FindFn)(const char *);
 typedef void (*RegisterFn)(void (*)(void *), void *);
 typedef void *(*GetChildFn)(void *, int);
-typedef int (*SetColorFn)(void *, const float *, void *, int, int, float, void *, void *) SONY;
 typedef int (*SetTextureFn)(void *, void *const *, int, uint32_t);
 typedef const char *(*TypeNameFn)(void);
 typedef int (*IsInheritFn)(void *, const char *);
@@ -60,7 +57,7 @@ extern int can_ask;              /* whether the system can say if a heap address
 int address_known(const void *p);
 void *make_texture(const uint32_t *px, int w, int h); /* 0xAABBGGRR; NULL if it can't. Kept for good. */
 uint32_t widget_rgb(const void *w);                   /* 0xRRGGBB */
-void set_colour(void *w, uint32_t rgb, float alpha);  /* at once */
+void set_rgb(void *w, uint32_t rgb);                  /* at once; how solid it is stays */
 
 void log_open(const char *path); /* empty */
 void log_keep(const char *path); /* going on where it ended */
@@ -68,6 +65,23 @@ void log_line(const char *fmt, ...);
 int read_file(const char *path, char *buf, int cap);
 int guard_read(const char *path);
 void guard_write(const char *path, int n);
+
+/*
+ * Only ever hook the imports of the app's own module (SceShell in the home screen,
+ * TAI_MAIN_MODULE in Settings), never those of ScePaf or another library. Libraries are one
+ * copy in memory for every app: taiHEN puts the hook in for all of them, and any other
+ * app then jumps to an address where this plugin isn't. 0.4 to 0.6 did that, which
+ * crashed Settings and more. taiHEN doesn't refuse it.
+ */
+
+/* Other threads run by the time a hook is put in, and can get into it before taiHEN has
+ * given its ref, which TAI_CONTINUE would then follow to nowhere. */
+static inline tai_hook_ref_t ready(const tai_hook_ref_t *ref) {
+	tai_hook_ref_t r;
+	while (!(r = __atomic_load_n(ref, __ATOMIC_ACQUIRE)))
+		sceKernelDelayThread(100);
+	return r;
+}
 
 int home_start(void); /* the home screen's half */
 void home_stop(void);

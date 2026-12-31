@@ -1,14 +1,12 @@
 # PSVITA-tricks: Vita Colours
 
-An app for a hacked PS Vita that recolours the **Settings** app and its page on the home screen, the **clock and small
-icons**, the **bar** at the top, the **battery**, and swaps the picture beside **User's Guide** for ours or your own. Made for firmware 3.74.
+An app for a hacked PS Vita that recolours the **Settings** app, the **clock and small icons**, the **bar** at the top
+and the **battery**. Made for firmware 3.74.
 
-**Status: version 0.6.** It is meant to fix the crashes and the hard-to-send log of 0.5, but hasn't been on a real Vita yet. With 0.5, on a real Vita (3.74) the Settings app, clock, icons and battery work. Settings' page changed too,
-but the Vita froze or was turned off soon after, so it is still on trial. The top bar hasn't been tried on a real Vita yet.
-The app tries new parts one at a time and switches off one that freezes. The passcode screen is planned.
-
-**Update from 0.5 or older:** 0.5 could crash, above all around screenshots. Versions 0.2 to 0.4 could change the icon in the top right corner, and that froze a real Vita's home
-screen twice. It is left out now.
+**Status: version 0.7, not yet tried on a real Vita.** Don't use 0.4, 0.5 or 0.6: they crash. They put hooks into a
+library that all apps share, so other apps could jump into code that wasn't there. That is the likely cause of the
+crashes, not a proven one. 0.7 no longer does it. Settings' page on the home screen and the User's Guide picture
+needed those hooks, so they are gone. On a real Vita (3.74), 0.5 did colour Settings, the clock, icons and battery.
 
 ## Install or update
 
@@ -25,18 +23,11 @@ screen twice. It is left out now.
    about every 12 seconds. Each is switched off on the card before it starts.
 2. Open Vita Colours. It asks whether to keep the parts that came through. They come back after a restart
    unless you turn them off.
-3. If you chose a Settings colour, the app then asks for one more restart, and says when to open Settings' page on the
-   home screen. That page is last, as its pictures have to be copied and recoloured first.
 
 If the home screen freezes, hold power for 30 seconds, turn it on and run the hack again. The part that froze is off, and
 nothing else new is tried until you press **X** in the app again. Turning the Vita off during the test counts as a freeze too.
 To try such a part once more, use **Undo all** and set it up again. Don't take screenshots while parts are being tried. If two starts in a row don't last half a minute, everything
 on the home screen stays off.
-
-## Your own pictures
-
-Save a PNG or JPEG in the Vita's browser, or copy it to `ux0:data/VitaColours`. It then appears under **Guide icon** in
-the app, after ours. It can be up to 4096 pixels wide and high.
 
 ## Undo
 
@@ -59,8 +50,7 @@ The whole log is also a file, `ux0:data/VitaColours/log.txt`, made anew each tim
 
 ## What it changes
 
-- No Sony system file (`vs0:`, `os0:` and so on) is written to. Settings' pictures are only read; the recoloured ones
-  are copies in `ur0:data/vitacolours`.
+- No Sony system file (`vs0:`, `os0:` and so on) is written to.
 - It adds `ur0:tai/vitacolours.suprx`, the folder `ur0:data/vitacolours`, and that plugin's line under `*NPXS10015` and
   `*NPXS10016` (Settings) in taiHEN's `config.txt`, the list of plugins. With anything on the home screen, also under
   `*main`. "Undo all" removes the plugin, its lines and the saved choices. It leaves the backup and the logs.
@@ -72,5 +62,4 @@ How Sony's interface works comes from [ScePaf-RE](https://github.com/GrapheneCt/
 [Engram](https://github.com/chazzarchibald-ops/engram-vita), [psp2](https://github.com/shoui520/psp2),
 [VitaForge](https://github.com/josephinoo/vitaForge) and
 [Start Screen Plus](https://github.com/rodingley/startscreenplus_vita); no code was copied from them. Built with
-[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). Pictures are
-read and written with [stb](https://github.com/nothings/stb). The code is made with [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator).
+[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). The code is made with [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator).

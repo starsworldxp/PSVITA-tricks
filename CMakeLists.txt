@@ -24,9 +24,8 @@ target_link_libraries(vitacolours taihen_stub SceLibKernel_stub_weak SceIofilemg
 vita_create_self(vitacolours.suprx vitacolours CONFIG ${CMAKE_SOURCE_DIR}/plugin/vitacolours.yml UNSAFE)
 
 vita_create_vpk(VitaColours.vpk VCOL00001 eboot.bin
-  VERSION 00.60
+  VERSION 00.70
   NAME "Vita Colours"
   FILE ${CMAKE_BINARY_DIR}/vitacolours.suprx vitacolours.suprx
-  FILE app/art/kitty.png kitty.png
   FILE app/sce_sys/icon0.png sce_sys/icon0.png)
 add_dependencies(VitaColours.vpk-vpk vitacolours.suprx-self)

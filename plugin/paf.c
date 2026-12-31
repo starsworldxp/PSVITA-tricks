@@ -7,7 +7,6 @@ struct PafFunction paf[F_COUNT] = {
 	{LIB_TOPLEVEL, 0x004D98CC, 0}, /* Plugin::Find */
 	{LIB_COMMON, 0x6735B503, 0},   /* MainThreadCallList::Register */
 	{LIB_WIDGET, 0xB8CA08DA, 0},   /* Widget::GetChild */
-	{LIB_WIDGET, 0x627CDA4E, 0},   /* Widget::SetColor */
 	{LIB_WIDGET, 0x440A9334, 0},   /* Plane::SetTexture */
 	{LIB_WIDGET, 0x60C533C8, 0},   /* Plane::TypeName */
 	{LIB_GRAPHICS, 0x7C8B2A63, 0}, /* Surface::Surface(pool, ...) */
@@ -144,10 +143,10 @@ void *make_texture(const uint32_t *px, int w, int h) {
 
 uint32_t widget_rgb(const void *w) { return __builtin_bswap32(U32(w, W_COLOR)) >> 8; }
 
-void set_colour(void *w, uint32_t rgb, float alpha) {
-	float c[4] __attribute__((aligned(16)));
-	for (int i = 0; i < 3; i++)
-		c[i] = (float)(rgb >> (16 - 8 * i) & 0xFF) / 255.0f;
-	c[3] = alpha;
-	((SetColorFn)paf[F_SET_COLOR].fn)(w, c, NULL, 0x10001 /* ANIM_COLOR */, 0, 0.0f, NULL, NULL);
+/* What Sony's own SetColor_core does to a widget, and no more: its SetColor also ends the
+ * widget's animations, which code of Sony's may still be waiting for. */
+void set_rgb(void *w, uint32_t rgb) {
+	float alpha = F32(w, W_ALPHA);
+	uint32_t a = alpha >= 1 ? 255 : alpha > 0 ? (uint32_t)(alpha * 255.0f) : 0;
+	*(volatile uint32_t *)((char *)w + W_COLOR) = __builtin_bswap32(rgb << 8 | a);
 }
