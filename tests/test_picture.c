@@ -80,7 +80,9 @@ int main(int argc, char **argv) {
 		picture_fit(to, GUIDE_W, 34, 26, 76, 76, own, w, h);
 	CHECK(to[(64 * GUIDE_W + 72) * 4 + 3] == 255 && to[3] == 0 && to[(64 * GUIDE_W + 20) * 4 + 3] == 0);
 	unsigned char *png = picture_png(to, GUIDE_W, GUIDE_H, &out_len);
+	CHECK(png && png[24] == 8 && png[25] == 3); /* a list of colours, as the home screen wants */
 	keep(dir, "guide_own.png", png, out_len);
+	keep(dir, "guide_own.raw", to, GUIDE_W * GUIDE_H * 4);
 	free(png); free(own); free(in); free(cat); free(to);
 
 	static const struct { const char *name; int opens; } BIG[] = {{"big.png", 1}, {"big.jpg", 1}, {"toobig.png", 0}};
@@ -102,7 +104,8 @@ int main(int argc, char **argv) {
 	keep(dir, "battery.png", png, out_len);
 	free(png);
 	png = picture_plain(0xE647B6, 840, 500, &out_len);
-	CHECK(png && picture_size(png, out_len, &w, &h) && w == 840 && h == 500);
+	CHECK(png && picture_size(png, out_len, &w, &h) && w == 840 && h == 500 && png[25] == 3);
+	keep(dir, "plain.png", png, out_len);
 	free(png);
 	printf(bad ? "%d failed\n" : "all picture checks passed\n", bad);
 	return bad != 0;

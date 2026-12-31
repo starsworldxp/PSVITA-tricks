@@ -8,6 +8,10 @@
  *   other, and each is switched off on the card before it starts, so if one
  *   freezes the home screen it is off at the next start and nothing else new
  *   is tried until the person saves again;
+ * - Sony's code is only hooked while the home screen starts, never while it runs:
+ *   other threads could be going through the very function being changed;
+ * - a widget that is fading is left alone, as setting its colour ends the fade
+ *   and Sony's code may be waiting for that (a screenshot makes things fade);
  * - the icon in the corner is left alone: giving it a picture froze 0.4 too;
  * - a start that doesn't last counts, and after two in a row nothing runs.
  *
@@ -151,18 +155,33 @@ static int apart(uint32_t a, uint32_t b) {
 	return 0;
 }
 
+/* Whether it has been as solid as now since the last look, a quarter of a second ago. */
+static int steady(const void *w) {
+	static struct { const void *w; uint32_t alpha; } seen[ICONS_N + 2];
+	static unsigned next;
+	unsigned i = 0;
+	uint32_t alpha = U32(w, W_ALPHA);
+	while (i < ICONS_N + 2 && seen[i].w != w)
+		i++;
+	if (i < ICONS_N + 2 && seen[i].alpha == alpha)
+		return 1;
+	if (i == ICONS_N + 2)
+		i = next++ % (ICONS_N + 2);
+	seen[i].w = w;
+	seen[i].alpha = alpha;
+	return 0;
+}
+
 static void tint(void *w, int set, uint32_t rgb) {
 	uint32_t is = widget_rgb(w), id = U32(w, W_ID);
 	float alpha = F32(w, W_ALPHA);
 	unsigned i = 0;
 	if (!(alpha > 0.02f && alpha <= 1.0f)) { /* not showing */
-		static int told;
-		if (told < 12) {
-			told++;
-			log_line("%08X isn't showing (%08X)", (unsigned)id, (unsigned)U32(w, W_ALPHA));
-		}
+		steady(w);
 		return;
 	}
+	if (!steady(w))
+		return;
 	while (i < sony_n && sony[i].id != id)
 		i++;
 	if (!set) {
@@ -264,19 +283,25 @@ static SceUID uids[H_COUNT] = {-1, -1, -1, -1, -1, -1, -1, -1};
 static volatile int page_new, page_hit; /* not yet come through; a copy has been opened */
 static SceInt64 page_hit_at;
 
-static const char *swap(const char *path, char *buf, int size, int opening) {
+/* Its answer isn't on the stack: Sony's threads may have little of it, and one kind of
+ * opening goes on after it has returned. */
+static const char *swap(const char *path, int opening) {
+	static char bufs[16][160];
+	static unsigned turn;
 	static int logged;
+	const int size = sizeof(bufs[0]);
 	SceIoStat st;
 	if (!on[HP_PAGE] || !path || !sceClibStrstr(path, "NPXS10015/") || !sceClibStrstr(path, "livearea/contents/"))
 		return path;
 	const char *name = sceClibStrrchr(path, '/') + 1;
 	if (!name[0])
 		return path;
+	char *buf = bufs[__atomic_fetch_add(&turn, 1, __ATOMIC_SEQ_CST) % 16];
 	sceClibSnprintf(buf, size, "%s/%s", VC_LIVE, name);
 	sceClibMemset(&st, 0, sizeof(st));
 	int there = sceIoGetstat(buf, &st) >= 0 && st.st_size > 0 && !(st.st_mode & SCE_S_IFDIR);
-	if (__atomic_fetch_add(&logged, 1, __ATOMIC_SEQ_CST) < 20)
-		log_line("%s %s: %s", opening ? "open" : "look", path, there ? "ours" : "Sony's");
+	if (opening && __atomic_fetch_add(&logged, 1, __ATOMIC_SEQ_CST) < 12)
+		log_line("open %s: %s", name, there ? "ours" : "Sony's");
 	if (!there)
 		return path;
 	if (opening && page_new && !__atomic_exchange_n(&page_hit, 1, __ATOMIC_SEQ_CST)) {
@@ -292,18 +317,15 @@ static const char *swap(const char *path, char *buf, int size, int opening) {
 
 #define OPEN_HOOK(name, h) \
 	static SceUID name(const char *path, int flags, SceMode mode) { \
-		char b[160]; \
-		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, b, sizeof(b), 1), flags, mode); \
+		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, 1), flags, mode); \
 	}
 #define ASYNC_HOOK(name, h) \
 	static SceUID name(const char *path, int flags, SceMode mode, void *opt) { \
-		char b[160]; \
-		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, b, sizeof(b), 1), flags, mode, opt); \
+		return TAI_CONTINUE(SceUID, refs[h], flags & SCE_O_WRONLY ? path : swap(path, 1), flags, mode, opt); \
 	}
 #define STAT_HOOK(name, h) \
 	static int name(const char *path, SceIoStat *st) { \
-		char b[160]; \
-		return TAI_CONTINUE(int, refs[h], swap(path, b, sizeof(b), 0), st); \
+		return TAI_CONTINUE(int, refs[h], swap(path, 0), st); \
 	}
 OPEN_HOOK(open_hook, H_OPEN)
 OPEN_HOOK(shell_open_hook, H_SHELL_OPEN)
@@ -312,18 +334,17 @@ ASYNC_HOOK(shell_async_hook, H_SHELL_ASYNC)
 STAT_HOOK(stat_hook, H_STAT)
 STAT_HOOK(shell_stat_hook, H_SHELL_STAT)
 
+static int files_hooked;
 static void hook_files(void) {
 	static const struct { int h; const char *module; uint32_t nid; const void *fn; } F[] = {
 		{H_OPEN, "ScePaf", 0x6C60AC61, open_hook}, {H_ASYNC, "ScePaf", 0x6A7EA9FD, async_hook}, {H_STAT, "ScePaf", 0xBCA5B623, stat_hook},
 		{H_SHELL_OPEN, "SceShell", 0x6C60AC61, shell_open_hook}, {H_SHELL_ASYNC, "SceShell", 0x6A7EA9FD, shell_async_hook},
 		{H_SHELL_STAT, "SceShell", 0xBCA5B623, shell_stat_hook}};
-	static int tried;
-	if (tried)
-		return;
-	tried = 1;
+	files_hooked = 1;
 	for (unsigned i = 0; i < sizeof(F) / sizeof(F[0]); i++) {
 		uids[F[i].h] = taiHookFunctionImport(&refs[F[i].h], F[i].module, LIB_KERNEL, F[i].nid, F[i].fn);
-		log_line("file hook %d: %08X", i, (unsigned)uids[F[i].h]);
+		if (uids[F[i].h] < 0)
+			log_line("file hook %d: %08X", i, (unsigned)uids[F[i].h]);
 	}
 }
 
@@ -391,8 +412,6 @@ static void start_part(int p) {
 	log_line("starting: %s", PART[p]);
 	if (p == HP_BATTERY)
 		load_battery();
-	if (p == HP_PAGE)
-		hook_files();
 	on[p] = 1;
 }
 
@@ -432,7 +451,7 @@ static void try_parts(void) {
 		return;
 	}
 	for (int p = 0; p < HP_COUNT; p++) {
-		if (want[p] != VC_TRY || on[p])
+		if (want[p] != VC_TRY || on[p] || (p == HP_PAGE && !files_hooked)) /* that one waits for a restart */
 			continue;
 		if (!state_write(VC_HOME_FILES[p], VC_OFF)) {
 			want[p] = VC_PAUSED;
@@ -449,7 +468,8 @@ static void try_parts(void) {
 }
 
 static void frame(void *arg) {
-	static int lasted;
+	static int lasted, told;
+	static const short MINUTES[] = {1, 2, 5, 10, 20, 40, 60, 120, 240};
 	(void)arg;
 	if (++frames % 15 || (now = sceKernelGetSystemTimeWide()) - began < WAIT)
 		return;
@@ -468,11 +488,14 @@ static void frame(void *arg) {
 		log_line("the start has lasted");
 	}
 	try_parts();
+	/* So that after a crash the log tells roughly when it was. */
+	if (told < (int)(sizeof(MINUTES) / sizeof(MINUTES[0])) && now - began > (SceInt64)MINUTES[told] * 60 * SECOND)
+		log_line("still fine after %d min", MINUTES[told++]);
 }
 
 /* ---- starting ---- */
 
-static int paf_good;
+static int paf_good, page_at_start;
 
 /* What it returns is a pointer that counts who holds the texture, put where ret says. */
 static void *texture_hook(void **ret, void *plugin, const void *id) {
@@ -508,6 +531,8 @@ static void paf_ready(void) {
 		return;
 	uids[H_TEXTURE] = taiHookFunctionImport(&refs[H_TEXTURE], "SceShell", LIB_TOPLEVEL, NID_GET_TEXTURE, texture_hook);
 	log_line("paf ready: %08X", (unsigned)uids[H_TEXTURE]);
+	if (page_at_start)
+		hook_files();
 }
 
 static int sysmodule_hook(int id, SceSize args, void *argp, const void *opt) {
@@ -545,6 +570,7 @@ int home_start(void) {
 		sceIoRename(VC_LOG_HOME, VC_LOG_BEFORE);
 		log_open(VC_LOG_HOME);
 	}
+	page_at_start = state[HP_PAGE] == VC_KEEP || state[HP_PAGE] == VC_WORKED || (state[HP_PAGE] == VC_TRY && froze < 0);
 	log_line("Vita Colours " VC_VERSION " in the home screen, start %d", tries + 1);
 	sceClibMemset(&ti, 0, sizeof(ti));
 	ti.size = sizeof(ti);

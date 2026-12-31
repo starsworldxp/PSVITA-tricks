@@ -42,4 +42,12 @@ else:
             for y in range(45, 158, 3):
                 r, g, bl, _ = b.getpixel((x, y))
                 assert not (g > r and g > bl), (n, x, y, r, g, bl)
+    a = Image.frombytes("RGBA", (120, 110), open(d + "/guide_own.raw", "rb").read())
+    b = Image.open(d + "/guide_own.png")
+    assert b.mode == "P" and Image.open(d + "/plain.png").mode == "P"
+    for u, v in zip(a.getdata(), b.convert("RGBA").getdata()):
+        assert abs(u[3] - v[3]) < 24 and (u[3] < 128 or max(abs(i - j) for i, j in zip(u, v)) < 24), (u, v)
+    p = Image.open(d + "/plain.png").convert("RGB")
+    p.load()
+    assert max(abs(i - j) for i, j in zip(p.getpixel((336, 200)), (0xE6, 0x47, 0xB6))) < 8
     print("pictures look right")

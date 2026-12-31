@@ -121,22 +121,144 @@ int picture_size(const unsigned char *png, int len, int *w, int *h) {
 }
 
 unsigned char *picture_plain(uint32_t rgb, int w, int h, int *out_len) {
-	unsigned char *px = malloc((size_t)(w * h * 3)), *out = NULL;
+	unsigned char *px = malloc((size_t)(w * h * 4)), *out = NULL;
 	for (int y = 0; px && y < h; y++)
 		for (int x = 0; x < w; x++) {
 			float dx = ((float)x * 2 / (float)w - 0.8f), dy = ((float)y * 2 / (float)h - 0.8f);
 			float light = 1 - 0.55f * ramp(sqrtf(dx * dx + dy * dy), 0.1f, 1.7f);
 			for (int i = 0; i < 3; i++)
-				px[(y * w + x) * 3 + i] = (unsigned char)((float)(rgb >> (16 - 8 * i) & 0xFF) * light);
+				px[(y * w + x) * 4 + i] = (unsigned char)((float)(rgb >> (16 - 8 * i) & 0xFF) * light);
+			px[(y * w + x) * 4 + 3] = 255;
 		}
 	if (px)
-		out = stbi_write_png_to_mem(px, w * 3, w, h, 3, out_len);
+		out = picture_png(px, w, h, out_len);
 	free(px);
 	return out;
 }
 
+/* Colours are first sorted into bins of nearly the same colour, then the bins into 256 groups. */
+#define BINS (1 << 19)
+typedef struct { uint32_t n, sum[4]; unsigned char at[4]; int group; } Bin;
+typedef struct { int from, to; } Group;
+static int sort_by;
+
+static int bin_order(const void *a, const void *b) {
+	const Bin *x = *(Bin *const *)a, *y = *(Bin *const *)b;
+	int d = x->at[sort_by] - y->at[sort_by];
+	return d ? d : x < y ? -1 : x > y;
+}
+
+/* How far apart the bins from..to are in the channel where that is most. */
+static int spread(Bin **b, Group g, int *channel) {
+	int most = -1;
+	for (int c = 0; c < 4; c++) {
+		int lo = 255, hi = 0;
+		for (int i = g.from; i < g.to; i++) {
+			lo = b[i]->at[c] < lo ? b[i]->at[c] : lo;
+			hi = b[i]->at[c] > hi ? b[i]->at[c] : hi;
+		}
+		if (hi - lo > most) {
+			most = hi - lo;
+			*channel = c;
+		}
+	}
+	return most;
+}
+
+static int bin_of(const unsigned char *c) {
+	return c[3] < 4 ? 0 : (c[0] >> 3) << 14 | (c[1] >> 3) << 9 | (c[2] >> 3) << 4 | c[3] >> 4;
+}
+
+static unsigned char *put_chunk(unsigned char *o, const char *kind, const unsigned char *data, int size) {
+	for (int i = 0; i < 4; i++)
+		o[i] = (unsigned char)((unsigned)size >> (24 - 8 * i));
+	memcpy(o + 4, kind, 4);
+	if (size)
+		memcpy(o + 8, data, (size_t)size);
+	uint32_t crc = stbiw__crc32(o + 4, size + 4);
+	for (int i = 0; i < 4; i++)
+		o[8 + size + i] = (unsigned char)(crc >> (24 - 8 * i));
+	return o + size + 12;
+}
+
 unsigned char *picture_png(const unsigned char *px, int w, int h, int *out_len) {
-	return stbi_write_png_to_mem(px, w * 4, w, h, 4, out_len);
+	Bin *bins = calloc(BINS, sizeof(Bin));
+	Bin **used = malloc(BINS * sizeof(Bin *));
+	unsigned char *lines = malloc((size_t)((w + 1) * h)), *packed = NULL, *out = NULL;
+	Group g[256];
+	int n = 0, groups = 1, packed_len = 0;
+	if (!bins || !used || !lines)
+		goto end;
+	for (int i = 0; i < w * h; i++) {
+		const unsigned char *c = px + i * 4;
+		Bin *b = &bins[bin_of(c)];
+		if (!b->n++)
+			used[n++] = b;
+		for (int j = 0; j < 4; j++)
+			b->sum[j] += c[3] < 4 ? 0 : c[j];
+	}
+	for (int i = 0; i < n; i++)
+		for (int j = 0; j < 4; j++)
+			used[i]->at[j] = (unsigned char)(used[i]->sum[j] / used[i]->n);
+	g[0].from = 0;
+	g[0].to = n;
+	while (groups < 256) { /* the widest group in two, until there are enough */
+		int widest = -1, most = 0, by = 0, c = 0;
+		for (int i = 0; i < groups; i++) {
+			int s = g[i].to - g[i].from > 1 ? spread(used, g[i], &c) : 0;
+			if (s > most) {
+				most = s;
+				widest = i;
+				by = c;
+			}
+		}
+		if (widest < 0)
+			break;
+		Group *a = &g[widest];
+		sort_by = by;
+		qsort(used + a->from, (size_t)(a->to - a->from), sizeof(Bin *), bin_order);
+		int middle = a->from + (a->to - a->from) / 2;
+		g[groups].from = middle;
+		g[groups++].to = a->to;
+		a->to = middle;
+	}
+	unsigned char list[256 * 3] = {0}, clear[256] = {0};
+	for (int i = 0; i < groups; i++) {
+		uint64_t sum[4] = {0}, count = 0;
+		for (int k = g[i].from; k < g[i].to; k++) {
+			used[k]->group = i;
+			count += used[k]->n;
+			for (int j = 0; j < 4; j++)
+				sum[j] += used[k]->sum[j];
+		}
+		for (int j = 0; j < 3 && count; j++)
+			list[i * 3 + j] = (unsigned char)(sum[j] / count);
+		clear[i] = (unsigned char)(count ? sum[3] / count : 0);
+	}
+	for (int y = 0; y < h; y++) {
+		lines[y * (w + 1)] = 0;
+		for (int x = 0; x < w; x++)
+			lines[y * (w + 1) + 1 + x] = (unsigned char)bins[bin_of(px + (y * w + x) * 4)].group;
+	}
+	packed = stbi_zlib_compress(lines, (w + 1) * h, &packed_len, 8);
+	out = packed ? malloc((size_t)packed_len + 8 + 25 + 12 * 4 + sizeof(list) + sizeof(clear)) : NULL;
+	if (out) {
+		unsigned char head[13] = {0, 0, (unsigned char)(w >> 8), (unsigned char)w, 0, 0, (unsigned char)(h >> 8), (unsigned char)h, 8, 3, 0, 0, 0};
+		unsigned char *o = out + 8;
+		memcpy(out, "\x89PNG\r\n\x1a\n", 8);
+		o = put_chunk(o, "IHDR", head, 13);
+		o = put_chunk(o, "PLTE", list, sizeof(list));
+		o = put_chunk(o, "tRNS", clear, sizeof(clear));
+		o = put_chunk(o, "IDAT", packed, packed_len);
+		o = put_chunk(o, "IEND", NULL, 0);
+		*out_len = (int)(o - out);
+	}
+end:
+	free(packed);
+	free(lines);
+	free(used);
+	free(bins);
+	return out;
 }
 
 static int near(const unsigned char *a, const unsigned char *b, int by) {

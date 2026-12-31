@@ -26,9 +26,11 @@
 int taiReloadConfig(void); /* in the library, but not in its header */
 
 #define FIRST_BACKUP VC_DIR "/config_backup.txt"
-#define REPORT_COPY "ux0:data/VitaColours_report.txt"
 
 #define OWN_DIR "ux0:data/VitaColours" /* where someone can put pictures of their own */
+#define REPORT_COPY OWN_DIR "/log.txt" /* in a folder, as VitaShell lists those before files */
+#define REPORT_SPARE VC_DIR "/report.txt"
+#define REPORT_OLD "ux0:data/VitaColours_report.txt" /* until 0.5 */
 
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; /* a big photo, opened, takes 64 and as much again while opening */
 
@@ -98,6 +100,16 @@ static int write_all(const char *path, const char *b, int len) {
 /* taiHEN reads the first of these that is there. */
 static const char *config_path(void) {
 	return exists("ux0:tai/config.txt") ? "ux0:tai/config.txt" : "ur0:tai/config.txt";
+}
+
+/* Whether the plugin on the card is the one that came with this app. */
+static int plugin_same(void) {
+	int len = 0, there_len = 0;
+	char *ours = read_all("app0:vitacolours.suprx", &len), *there = read_all(VC_PLUGIN, &there_len);
+	int same = ours && there && there_len == len && !memcmp(there, ours, (size_t)len);
+	free(ours);
+	free(there);
+	return same;
 }
 
 static int plugin_on(void) {
@@ -325,6 +337,13 @@ static int set_state(const char *path, char c) {
 	return !exists(path);
 }
 
+/* Before a save an older version's files may be the only ones. */
+static const char *const OLD_FILES[HP_COUNT] = VC_OLD_FILES;
+static char part_state(int p) {
+	char c = get_state(VC_HOME_FILES[p]);
+	return c ? c : get_state(OLD_FILES[p]);
+}
+
 /* What to show for a part; copying is nobody's business. */
 static const char *const HOME_NAMES[HP_COUNT] = {"Clock & icons", "Top bar", "Battery", NULL, "Settings' page"};
 
@@ -350,7 +369,7 @@ static int list_parts(char *to, size_t size, const char *states) {
 static int set_parts(int retry) {
 	int copied = exists(VC_SONY_DONE), ok = 1;
 	for (int p = 0; p < HP_COUNT; p++) {
-		char c = get_state(VC_HOME_FILES[p]), next = VC_TRY;
+		char c = part_state(p), next = VC_TRY;
 		if (p == HP_ICONS && !c && (c = get_state(VC_OLD_STATE)) != VC_KEEP)
 			c = 0;
 		if (!part_wanted(p) || (p == HP_PAGE && !copied)) /* off and on again is no reason to try once more */
@@ -361,6 +380,8 @@ static int set_parts(int retry) {
 			next = copied ? VC_KEEP : next == VC_KEEP ? VC_TRY : next;
 		ok &= set_state(VC_HOME_FILES[p], next);
 	}
+	for (int p = 0; ok && p < HP_COUNT; p++)
+		sceIoRemove(OLD_FILES[p]);
 	sceIoRemove(VC_OLD_STATE);
 	sceIoRemove(VC_OLD_CORNER);
 	sceIoRemove(VC_OLD_CORNER_PICTURE);
@@ -384,7 +405,7 @@ static int write_choices(void) {
 }
 
 static void save(void) {
-	int len = 0, there_len = 0;
+	int len = 0;
 	if (ui.bad) {
 		say(0, "The guide icon picture you chose can't be used: it is damaged, or more than 4096 pixels wide or high. Pick another one first. "
 		       "Nothing was changed.");
@@ -393,12 +414,10 @@ static void save(void) {
 	sceIoMkdir("ur0:data", 0777);
 	sceIoMkdir(VC_DIR, 0777);
 	notes[0] = 0;
+	int same = plugin_same();
 	char *ours = read_all("app0:vitacolours.suprx", &len);
-	char *there = read_all(VC_PLUGIN, &there_len);
-	int same = ours && there && there_len == len && !memcmp(there, ours, (size_t)len);
 	int ok = same || (ours && write_all(VC_PLUGIN, ours, len));
 	free(ours);
-	free(there);
 	if (!ok) {
 		say(0, "Couldn't copy the plugin. Check there is free space, and that \"Enable Unsafe Homebrew\" is on in HENkaku Settings.");
 		return;
@@ -429,7 +448,7 @@ static void save(void) {
 		say(1, "Saved. Now turn the Vita fully off, turn it on and run your hack. New parts are tried one after the other: wait two minutes "
 		       "on the home screen, then open this app. If it freezes, hold power for 30 seconds and run the hack again: that part is off then.");
 	else
-		say(1, "Saved. The top bar changes in a few seconds, and new parts are tried within a minute. For Settings, close it and its page "
+		say(1, "Saved. The top bar changes in a few seconds, and new parts are tried within a minute: stay on the home screen. For Settings, close it and its page "
 		       "(peel it away) and open it again. If something stays the same, restart the Vita and run your hack.");
 }
 
@@ -441,7 +460,7 @@ static void restore(void) {
 	}
 	int left = 0;
 	for (int p = 0; p < HP_COUNT; p++)
-		left |= !set_state(VC_HOME_FILES[p], 0);
+		left |= !set_state(VC_HOME_FILES[p], 0) | !set_state(OLD_FILES[p], 0);
 	/* Folders of the app's own: only copies in them. */
 	empty_folder(VC_LIVE);
 	sceIoRmdir(VC_LIVE);
@@ -464,30 +483,93 @@ static void restore(void) {
 		say(1, "Everything is back to normal. Restart the Vita to finish. You can then delete this app.");
 }
 
+/* The newest crash file the Vita itself has left, if any: that says most about a crash. */
+static void find_crash(char *to, size_t size) {
+	SceUID d = sceIoDopen("ux0:data");
+	SceIoDirent e;
+	char newest[64] = "";
+	int n = 0;
+	SceDateTime t, best;
+	memset(&best, 0, sizeof(best));
+	for (int i = 0; d >= 0 && i < 2000; i++) {
+		memset(&e, 0, sizeof(e));
+		if (sceIoDread(d, &e) <= 0)
+			break;
+		if (strncmp(e.d_name, "psp2core-", 9))
+			continue;
+		n++;
+		t = e.d_stat.st_mtime;
+#define WHEN(t) (((((uint64_t)(t).year * 13 + (t).month) * 32 + (t).day) * 24 + (t).hour) * 3600 + (t).minute * 60u + (t).second)
+		if (!newest[0] || WHEN(t) > WHEN(best)) {
+			best = t;
+			snprintf(newest, sizeof(newest), "%.63s", e.d_name);
+		}
+	}
+	if (d >= 0)
+		sceIoDclose(d);
+	if (n)
+		snprintf(to, size, "crash files in ux0:data: %d, last %04d-%02d-%02d %02d:%02d %s\n", n, best.year, best.month, best.day, best.hour, best.minute, newest);
+	else
+		snprintf(to, size, "crash files in ux0:data: none\n");
+}
+
+/* The last whole lines of s that fit in most letters. */
+static const char *tail(const char *s, size_t most) {
+	size_t n = strlen(s);
+	if (n <= most)
+		return s;
+	const char *t = s + n - most, *line = strchr(t, '\n');
+	return line && line[1] ? line + 1 : t;
+}
+
+/* Everything, as a file and to read, and the ends of the logs as a code for one photo. */
 static void report(void) {
 	static const char *const LOGS[] = {VC_LOG_HOME, VC_LOG_BEFORE, VC_LOG};
 	static const char *const TITLES[] = {"home screen", "home screen, the start before", "Settings"};
-	char states[HP_COUNT + 1] = "", boot = get_state(VC_BOOT);
+	static const size_t SHARE[] = {320, 240, 90};
+	static char brief[CODE_TEXT + 1];
+	char states[HP_COUNT + 1] = "", boot = get_state(VC_BOOT), crash[180];
 	for (int p = 0; p < HP_COUNT; p++) {
-		char c = get_state(VC_HOME_FILES[p]);
+		char c = part_state(p);
 		states[p] = c ? c : '-';
 	}
-	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " VC_VERSION ", parts %s, start %c\n%s", states, boot ? boot : '-', notes);
+	find_crash(crash, sizeof(crash));
+	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " VC_VERSION " %s boot %c plugin %s\n%s", states, boot ? boot : '-',
+	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", crash);
+	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " VC_VERSION ", parts %s, start %c\n%s%s", states, boot ? boot : '-', crash, notes);
 	for (int i = 0; i < 3; i++) {
 		int len = 0;
 		char *t = read_all(LOGS[i], &len);
+		/* A power cut can leave zero bytes: they would end the text early. */
+		for (int k = 0; t && k < len; k++)
+			if (t[k] != '\n' && (t[k] < 32 || t[k] > 126))
+				t[k] = '?';
+		if (short_at < sizeof(brief))
+			short_at += (size_t)snprintf(brief + short_at, sizeof(brief) - short_at, "== %s\n%s", i == 0 ? "home" : i == 1 ? "before" : "settings",
+			                             t ? tail(t, SHARE[i]) : "-\n");
 		if (at < sizeof(ui.report))
 			at += (size_t)snprintf(ui.report + at, sizeof(ui.report) - at, "== %s\n%s", TITLES[i],
 			                       t ? t : "nothing yet\n");
 		free(t);
 	}
+	ui_code(&ui, brief);
 	sceIoMkdir("ux0:data", 0777);
-	write_all(REPORT_COPY, ui.report, (int)strlen(ui.report));
+	sceIoMkdir(OWN_DIR, 0777);
+	sceIoMkdir("ur0:data", 0777);
+	sceIoMkdir(VC_DIR, 0777);
+	const char *path = REPORT_COPY;
+	int ok = write_all(path, ui.report, (int)strlen(ui.report));
+	if (!ok)
+		ok = write_all(path = REPORT_SPARE, ui.report, (int)strlen(ui.report));
+	sceIoSync(ok && path[1] == 'r' ? "ur0:" : "ux0:", 0); /* before a crash can lose it */
+	if (ok)
+		sceIoRemove(REPORT_OLD);
+	snprintf(ui.saved_to, sizeof(ui.saved_to), "%s", ok ? path : "It couldn't be saved. Is the card full?");
 }
 
 /* The home screen has copied Sony's pictures since the last save: make ours and have them tried. */
 static int next_page(void) {
-	if (!ui.installed || !page_wanted() || !exists(VC_SONY_DONE) || get_state(VC_HOME_FILES[HP_PAGE]) || ui.bad)
+	if (!ui.installed || !plugin_same() || !page_wanted() || !exists(VC_SONY_DONE) || get_state(VC_HOME_FILES[HP_PAGE]) || ui.bad)
 		return 0;
 	notes[0] = 0;
 	if (!make_page())
@@ -495,8 +577,8 @@ static int next_page(void) {
 	return set_state(VC_HOME_FILES[HP_PAGE], VC_TRY) && write_choices();
 }
 
-#define OPEN_PAGE "Now Settings' page: wait half a minute, then tap the Settings bubble on the home screen. If its page is still green, " \
-                  "restart the Vita, run your hack, wait a minute and look again. Leave it open for 15 seconds, then come back here."
+#define OPEN_PAGE "Now Settings' page: turn the Vita fully off, turn it on and run your hack. Wait two minutes on the home screen, then tap the " \
+                  "Settings bubble. Leave its page open for 15 seconds, then come back here."
 
 static void act(Action a) {
 	if (a == DO_SAVE) {
@@ -590,6 +672,8 @@ static void hello(void) {
 	char *g = read_all(VC_GUARD, &len), boot = get_state(VC_BOOT);
 	if (!ui.installed) {
 		;
+	} else if (!plugin_same()) {
+		say(0, "This is another version than the one that is running. Press X to save once. Then turn the Vita fully off, turn it on and run your hack.");
 	} else if (list_parts(ui.asked, sizeof(ui.asked), "W")) {
 		ui.mode = ASK;
 		if (list_parts(names, sizeof(names), "F")) {
@@ -612,6 +696,7 @@ static void hello(void) {
 		say(0, "Settings closed early several times, so the colour switched itself off. Press START for the log. Saving tries again.");
 	}
 	free(g);
+	report(); /* so the file is there without asking for it */
 }
 
 int main(void) {

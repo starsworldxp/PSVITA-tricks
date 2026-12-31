@@ -25,5 +25,7 @@ void picture_fit(unsigned char *dst, int dw, int x, int y, int w, int h, const u
 /* The battery, level 0 to 4, VC_CELL_W by VC_CELL_H. */
 void picture_battery(unsigned char *dst, uint32_t rgb, int level);
 
+/* As a PNG with a list of up to 256 colours, the kind the home screen's pages are meant to
+ * have: a quarter of the memory there of one that spells out every dot. */
 unsigned char *picture_png(const unsigned char *px, int w, int h, int *out_len);
 #endif

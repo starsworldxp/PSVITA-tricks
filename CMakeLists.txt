@@ -8,7 +8,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 add_compile_options(-O2 -Wall -Wextra -std=gnu11 -fno-strict-aliasing)
 
 # The app before the plugin: the plugin's CONFIG would otherwise be used for both.
-add_executable(app app/main.c app/ui.c app/taiconfig.c app/picture.c)
+add_executable(app app/main.c app/ui.c app/taiconfig.c app/picture.c third_party/qrcodegen.c)
 target_link_libraries(app taihen_stub SceCtrl_stub SceDisplay_stub SceTouch_stub SceIofilemgr_stub
   SceSysmem_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceLibKernel_stub m)
 # UNSAFE: the app writes to ur0:tai and ur0:data.
@@ -24,7 +24,7 @@ target_link_libraries(vitacolours taihen_stub SceLibKernel_stub_weak SceIofilemg
 vita_create_self(vitacolours.suprx vitacolours CONFIG ${CMAKE_SOURCE_DIR}/plugin/vitacolours.yml UNSAFE)
 
 vita_create_vpk(VitaColours.vpk VCOL00001 eboot.bin
-  VERSION 00.50
+  VERSION 00.60
   NAME "Vita Colours"
   FILE ${CMAKE_BINARY_DIR}/vitacolours.suprx vitacolours.suprx
   FILE app/art/kitty.png kitty.png

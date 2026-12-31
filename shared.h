@@ -3,7 +3,7 @@
 #define VC_SHARED_H
 #include <stdint.h>
 
-#define VC_VERSION "0.5"
+#define VC_VERSION "0.6"
 #define VC_DIR "ur0:data/vitacolours"
 #define VC_CONFIG VC_DIR "/settings.cfg"
 #define VC_GUARD VC_DIR "/guard"            /* Settings: starts in a row that didn't last */
@@ -19,7 +19,10 @@
  * order. A part has a file of one letter; no file: the part isn't wanted. */
 enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COPY, HP_PAGE, HP_COUNT };
 static const char *const VC_HOME_FILES[HP_COUNT] = {
-	VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_page"};
+	VC_DIR "/part_icons", VC_DIR "/part_bar", VC_DIR "/part_battery", VC_DIR "/part_copy", VC_DIR "/part_page"};
+/* Up to 0.5. Other names now, so that an older plugin, which runs on until the
+ * restart after an update, doesn't start on parts meant for the new one. */
+#define VC_OLD_FILES {VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_page"}
 #define VC_TRY 'T'    /* the app: try it once */
 #define VC_OFF '0'    /* being tried: written before it starts, so still there after a freeze */
 #define VC_FROZE 'F'  /* was still OFF at the next start: stays off */

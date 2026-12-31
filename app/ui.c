@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../third_party/qrcodegen.h"
 #include "font.h"
 
 static const uint32_t PALETTE[PALETTE_N] = {
@@ -46,9 +47,13 @@ static const Button ON_MAIN[] = {
 	{462, 186, K_SELECT, "SELECT  Pink set"}, {656, 144, K_TRIANGLE, "/\\  Undo all"}, {808, 120, K_START, "START  Log"}, {0}};
 static const Button ON_TUNE[] = {{32, 104, K_CROSS, "X  Save"}, {144, 156, K_CIRCLE, "O  Back"}, {0}};
 static const Button ON_CONFIRM[] = {{32, 300, K_CROSS, "X  Yes, undo it all"}, {344, 180, K_CIRCLE, "O  Cancel"}, {0}};
-static const Button ON_REPORT[] = {{32, 180, K_CIRCLE, "O  Back"}, {224, 140, K_UP, "Up"}, {376, 140, K_DOWN, "Down"}, {0}};
+static const Button ON_REPORT[] = {{32, 100, K_CIRCLE, "O  Back"}, {140, 150, K_START, "START  Read it"}, {0}};
+static const Button ON_READING[] = {
+	{32, 100, K_CIRCLE, "O  Back"}, {140, 150, K_START, "START  Code"}, {298, 100, K_UP, "Up"}, {406, 100, K_DOWN, "Down"}, {0}};
 static const Button ON_ASK[] = {{32, 220, K_CROSS, "X  Yes, keep them"}, {264, 240, K_CIRCLE, "O  No, turn them off"}, {0}};
 static const Button *const BUTTONS[] = {ON_MAIN, ON_TUNE, ON_CONFIRM, ON_REPORT, ON_ASK};
+
+static const Button *buttons(const Ui *ui) { return ui->mode == REPORT && ui->reading ? ON_READING : BUTTONS[ui->mode]; }
 
 static int shift_of(int channel) { return 16 - 8 * channel; }
 
@@ -57,6 +62,14 @@ void ui_init(Ui *ui) {
 	ui->at = 16;
 	for (int i = 0; i < VC_PARTS; i++)
 		ui->colour[i] = PALETTE[ui->at];
+}
+
+void ui_code(Ui *ui, const char *s) {
+	static uint8_t work[qrcodegen_BUFFER_LEN_MAX];
+	_Static_assert(CODE_BYTES >= qrcodegen_BUFFER_LEN_MAX, "room for any code");
+	memset(ui->code, 0, sizeof(ui->code));
+	if (!qrcodegen_encodeText(s, work, ui->code, qrcodegen_Ecc_LOW, 1, CODE_VERSION, qrcodegen_Mask_AUTO, 0))
+		ui->code[0] = 0;
 }
 
 static void pick(Ui *ui, int at) {
@@ -126,6 +139,7 @@ Action ui_key(Ui *ui, Key k) {
 		if (k == K_START) {
 			ui->mode = REPORT;
 			ui->scroll = 0;
+			ui->reading = 0;
 			return DO_REPORT;
 		}
 		return k == K_CROSS ? DO_SAVE : DO_NOTHING;
@@ -157,8 +171,15 @@ Action ui_key(Ui *ui, Key k) {
 	case REPORT:
 		if (k == K_CIRCLE)
 			ui->mode = MAIN;
-		if (k == K_DOWN)
-			ui->scroll += 6;
+		if (k == K_START)
+			ui->reading = !ui->reading;
+		if (k == K_DOWN && ui->reading) {
+			int lines = 0;
+			for (const char *s = ui->report; *s; s++)
+				lines += *s == '\n';
+			if (ui->scroll + 6 < lines)
+				ui->scroll += 6;
+		}
 		if (k == K_UP)
 			ui->scroll = ui->scroll > 6 ? ui->scroll - 6 : 0;
 	}
@@ -167,7 +188,7 @@ Action ui_key(Ui *ui, Key k) {
 
 Action ui_touch(Ui *ui, int x, int y) {
 	if (y >= BUTTON_Y - 6 && y < BUTTON_Y + BUTTON_H + 6)
-		for (const Button *b = BUTTONS[ui->mode]; b->label; b++)
+		for (const Button *b = buttons(ui); b->label; b++)
 			if (x >= b->x && x < b->x + b->w)
 				return ui_key(ui, b->key);
 	if (ui->mode == MAIN && y >= TAB_Y && y < TAB_Y + TAB_H && x >= 32 && x < 32 + PARTS * TAB_W)
@@ -320,8 +341,22 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 	if (ui->mode != REPORT)
 		text(&small, 250, 26, ui->installed ? GOOD : DIM, ui->installed ? "On" : "Off: everything is as Sony made it");
 
-	if (ui->mode == REPORT) {
-		text(&small, 32, 62, WARN, "Take a photo of each page of this and send it to Claude.");
+	if (ui->mode == REPORT && !ui->reading) {
+		int side = ui->code[0] ? qrcodegen_getSize(ui->code) : 0, dot_size = side ? SCREEN_H / (side + 8) : 0;
+		int all = (side + 8) * dot_size, x = SCREEN_W - all, y = (SCREEN_H - all) / 2;
+		if (side) {
+			rect(x, 0, all, SCREEN_H, 0xFFFFFF);
+			for (int j = 0; j < side; j++)
+				for (int i = 0; i < side; i++)
+					if (qrcodegen_getModule(ui->code, i, j))
+						rect(x + (i + 4) * dot_size, y + (j + 4) * dot_size, dot_size, dot_size, 0);
+		}
+		int at = wrap(32, 74, 370, WARN, side ? "One photo of this screen is enough. Get all of the square in it, sharp, and send it to Claude."
+		                                      : "The code couldn't be made. Press START to read the log.");
+		at = wrap(32, at + 12, 370, TEXT, "A phone's camera can also read it as text.");
+		at = wrap(32, at + 12, 370, DIM, "The whole log is a file too:");
+		wrap(32, at, 370, GOOD, ui->saved_to);
+	} else if (ui->mode == REPORT) {
 		const char *s = ui->report;
 		for (int i = 0; i < ui->scroll && *s; i++) {
 			const char *e = strchr(s, '\n');
@@ -400,7 +435,7 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 		rect(32, 366, 896, 110, PANEL);
 		wrap(48, 372, 864, ui->good ? GOOD : TEXT, ui->message);
 	}
-	for (const Button *k = BUTTONS[ui->mode]; k->label; k++) {
+	for (const Button *k = buttons(ui); k->label; k++) {
 		rect(k->x, BUTTON_Y, k->w, BUTTON_H, 0x343B4E);
 		text(&small, k->x + 10, BUTTON_Y + 11, TEXT, k->label);
 	}

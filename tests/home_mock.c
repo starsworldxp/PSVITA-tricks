@@ -295,6 +295,44 @@ int test_main(int how) {
 		page_checks();
 		goto end;
 	}
+	if (how == 'G') { /* the page's first start */
+		put(VC_LIVE "/bg0.png", "PINK", 4);
+		states("KKKKT");
+		CHECK(home_start() == 1 && hooks_n == 7);
+		texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
+		battery_picture();
+		run(20);
+		((OpenHook)hooked("ScePaf", 0x6C60AC61))(BG, SCE_O_RDONLY, 0);
+		CHECK(is("KKKKT") && !sceClibStrcmp(last_open, BG)); /* not yet */
+		run(12);
+		CHECK(is("KKKK0"));
+		run(20);
+		CHECK(is("KKKKT")); /* not opened yet: nothing to tell */
+		page_checks();
+		CHECK(is("KKKK0")); /* off again while it opens for the first time */
+		run(14);
+		CHECK(is("KKKKW"));
+		page_checks();
+		run(30);
+		CHECK(is("KKKKW") && hooks_n == 7);
+		goto end;
+	}
+	if (how == 'S') { /* a fade is never cut short */
+		states("K----");
+		CHECK(home_start() == 1);
+		texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
+		battery_picture();
+		for (int i = 0; i < 1800; i++) {
+			ALPHA(clock) = 0.1f + (float)(i % 900) / 1000;
+			clock_now += 16667;
+			callback(0);
+			CHECK(!icons_pink());
+		}
+		ALPHA(clock) = 1;
+		run(1);
+		CHECK(icons_pink() && ALPHA(clock) == 1);
+		goto end;
+	}
 	if (how == 'O') { /* turned off in the app while it was being tried */
 		states("T----");
 		CHECK(home_start() == 1);
@@ -313,12 +351,12 @@ int test_main(int how) {
 		states("KKKKK");
 	} else
 		states("TTTT-");
-	CHECK(home_start() == 1 && hooks_n == 1); /* one hook, and nothing else yet */
+	CHECK(home_start() == 1 && hooks_n == (how == 'K' ? 7 : 1)); /* files only if the page is wanted, and all before anything runs */
 	texture = (TextureHook)hooked("SceShell", 0x38FFFE8E);
 	CHECK(texture(&got, plugin, id) == &got && got == &sony_texture && !callback);
 	CHECK(battery_picture() == &sony_texture && callback);
 	run(14);
-	CHECK(!painted && !made && hooks_n == 1); /* hands off at first */
+	CHECK(!painted && !made && hooks_n == (how == 'K' ? 7 : 1)); /* hands off at first */
 	if (how == 'K') {
 		run(3);
 		CHECK(icons_pink() && bar_pink() && battery_picture() == heap[2] && made == 5);
@@ -372,17 +410,8 @@ int test_main(int how) {
 	put(VC_LIVE "/bg0.png", "PINK", 4); /* the app: the rest kept, now the page */
 	states("KKKKT");
 	save("settings=E647B6\nicons=E538B1\nbar=EABEF3\nbattery=E538B1\nsaved=3\n");
-	run(5);
-	CHECK(is("KKKK0"));
-	run(20);
-	CHECK(is("KKKKT")); /* not opened yet: nothing to tell */
-	page_checks();
-	CHECK(is("KKKK0")); /* off again while it opens for the first time */
-	run(14);
-	CHECK(is("KKKKW"));
-	page_checks();
-	run(30);
-	CHECK(is("KKKKW"));
+	run(40);
+	CHECK(is("KKKKT") && hooks_n == 1); /* waits for the next start: nothing is hooked while it runs */
 end:
 	num(checks);
 	out(" checks, ");

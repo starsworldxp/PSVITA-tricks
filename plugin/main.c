@@ -42,6 +42,28 @@ static void make_flat(void) {
 static uint32_t done_ids[32];
 static int done_n;
 
+/* What was painted lately. Giving a background its texture over and over, twenty times a
+ * second, is needless work beside the thread that draws it. Every two seconds is enough,
+ * in case Settings has changed it back. */
+#define AGAIN 120
+static int frames;
+static struct { void *w; uint32_t page, id; int at; } lately[32];
+
+static int fresh(void *w, uint32_t page, uint32_t id) {
+	int oldest = 0;
+	for (int i = 0; i < 32; i++) {
+		if (lately[i].w == w && lately[i].page == page && lately[i].id == id && frames - lately[i].at < AGAIN)
+			return 1;
+		if (lately[i].at < lately[oldest].at)
+			oldest = i;
+	}
+	lately[oldest].w = w;
+	lately[oldest].page = page;
+	lately[oldest].id = id;
+	lately[oldest].at = frames;
+	return 0;
+}
+
 static void paint(void *w, uint32_t page) {
 	uint32_t c = __builtin_bswap32(U32(w, W_COLOR)), id = U32(w, W_ID);
 	/* Faint or near black: the shade behind a message, not a background. */
@@ -50,6 +72,8 @@ static void paint(void *w, uint32_t page) {
 	if (!flat_tried)
 		make_flat();
 	if (!flat)
+		return;
+	if ((c >> 8) == 0xFFFFFF && fresh(w, page, id))
 		return;
 	int rc = ((SetTextureFn)paf[F_SET_TEXTURE].fn)(w, &flat, 0, 0);
 	if (rc >= 0 && (c >> 8) != 0xFFFFFF)
@@ -149,8 +173,6 @@ static void look(void) {
 		}
 	}
 }
-
-static int frames;
 
 static void frame(void *arg) {
 	(void)arg;

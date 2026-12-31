@@ -90,9 +90,31 @@ int main(int argc, char **argv) {
 	assert(ui_key(&ui, K_CROSS) == DO_KEEP && ui.mode == MAIN);
 	ui.mode = ASK;
 	assert(ui_key(&ui, K_CIRCLE) == DO_DROP);
-	assert(ui_key(&ui, K_START) == DO_REPORT);
-	strcpy(ui.report, "Vita Colours 0.5, parts WWWK-, start 0\n== home screen\nstarting: battery\n");
+	assert(ui_key(&ui, K_START) == DO_REPORT && !ui.reading);
+	strcpy(ui.report, "Vita Colours 0.6, parts WWWK-, start 0\n== home screen\nstarting: battery\n");
+	strcpy(ui.saved_to, "ux0:data/VitaColours/log.txt");
+	char full[CODE_TEXT + 1], over[CODE_TEXT + 40];
+	int n = 0;
+	while (n < CODE_TEXT)
+		n += snprintf(full + n, sizeof(full) - (size_t)n, "open bg%d.png: ours\n", n);
+	ui_code(&ui, full); /* the most there can be */
+	assert(ui.code[0]);
+	shot(dir, "code");
+	FILE *f = fopen(strcat(strcpy(over, dir), "/code.txt"), "wb");
+	assert(f && fwrite(full, 1, CODE_TEXT, f) == CODE_TEXT);
+	fclose(f);
+	memset(over, 'a', sizeof(over) - 1);
+	over[sizeof(over) - 1] = 0;
+	ui_code(&ui, over); /* too much: no code, no harm */
+	assert(!ui.code[0]);
+	shot(dir, "nocode");
+	assert(ui_key(&ui, K_START) == DO_NOTHING && ui.reading);
+	for (int i = 0; i < 9; i++)
+		ui_key(&ui, K_DOWN);
+	assert(ui.scroll < 6); /* not past the end */
 	shot(dir, "report");
+	ui_key(&ui, K_CIRCLE);
+	assert(ui.mode == MAIN);
 	puts("all screen checks passed");
 	return 0;
 }

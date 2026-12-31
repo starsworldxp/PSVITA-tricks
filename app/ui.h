@@ -11,6 +11,9 @@
 #define PALETTE_N 24
 #define THUMB 96   /* the chosen picture as shown, THUMB by THUMB */
 #define PICTURES 200
+#define CODE_VERSION 20 /* the largest: its dots are still big enough for a phone */
+#define CODE_TEXT 858   /* what fits in that */
+#define CODE_BYTES 3918
 
 typedef enum { MAIN, TUNE, CONFIRM, REPORT, ASK } Mode;
 typedef enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_CROSS = 16, K_CIRCLE = 32,
@@ -42,9 +45,13 @@ typedef struct {
 	char message[300];
 	char report[56 * 1024];
 	int scroll;
+	int reading;               /* REPORT: the words themselves, not the code */
+	char saved_to[80];         /* where the report is as a file, or why it isn't */
+	unsigned char code[CODE_BYTES]; /* the short report as a QR code; code[0] is 0 if there is none */
 } Ui;
 
 void ui_init(Ui *ui);
+void ui_code(Ui *ui, const char *text); /* text of up to CODE_TEXT letters */
 Action ui_key(Ui *ui, Key k);
 Action ui_touch(Ui *ui, int x, int y);
 void ui_draw(const Ui *ui, uint32_t *px, int stride); /* pixels 0xAABBGGRR */
