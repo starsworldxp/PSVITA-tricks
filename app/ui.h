@@ -7,7 +7,7 @@
 #include "../shared.h"
 #include "words.h"
 
-#define APP_VERSION "0.97"
+#define APP_VERSION "1.0"
 #define HELP_AT "github.com/starsworldxp/\nPSVITA-tricks/issues" /* too long for one line */
 
 #define SCREEN_W 960

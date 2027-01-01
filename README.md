@@ -1,5 +1,7 @@
 # Vita Colours
 
+![Vita Colours](app/sce_sys/livearea/contents/bg.png)
+
 Give your hacked PS Vita's home screen new colours, from an app on the Vita itself.
 
 ![Choosing a theme](docs/themes.png)
@@ -94,6 +96,7 @@ Removing it takes out the plugin, its lines and your choices. It leaves the back
 | `plugin/main.c` | The plugin's half for the Settings app |
 | `plugin/home.c` | The plugin's half for the home screen |
 | `plugin/paf.c` | Sony's interface functions, found by ID while running |
+| `app/art/` | The bubble and LiveArea art. `tools/make_art.py` makes the Vita's files from it |
 | `tests/` | Tests that run on a computer, including one of the plugin against a pretend home screen |
 
 To build, install [VitaSDK](https://vitasdk.org) with taiHEN, set `VITASDK`, and run:
