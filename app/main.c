@@ -31,6 +31,8 @@ int taiReloadConfig(void); /* in the library, but not in its header */
 
 #define OWN_DIR "ux0:data/VitaColours" /* where someone can put pictures of their own; the report goes there too */
 #define REPORT_COPY OWN_DIR "/log.txt" /* in a folder, as VitaShell lists those before files */
+#define THUMBS OWN_DIR "/thumbs" /* the pictures, small, so that they needn't be opened again: some 10 KB each */
+#define LISTS VC_DIR "/pictures.cfg" /* favourites and the last ones used */
 #define REPORT_SPARE VC_DIR "/report.txt"
 
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; /* a big photo, opened, takes 64 and as much again while opening */
@@ -154,28 +156,61 @@ static int ends_with(const char *s, const char *end) {
 	return a > b && !strcasecmp(s + a - b, end);
 }
 
+static struct Found { char path[160]; uint64_t when; uint32_t size; } found[PICTURES];
+
+static uint64_t when_of(const SceDateTime *t) {
+	return (((((uint64_t)t->year * 13 + t->month) * 32 + t->day) * 24 + t->hour) * 3600 + t->minute * 60u + t->second);
+}
+
+/* If there are too many, the newest ones are kept. */
 static void find_pictures(const char *dir, int depth) {
+	static int oldest;
 	SceUID d = sceIoDopen(dir);
 	SceIoDirent e;
 	if (d < 0)
 		return;
-	for (int n = 0; n < 2000 && ui.files < PICTURES; n++) {
+	for (int n = 0; n < 10000; n++) {
 		char path[320];
 		memset(&e, 0, sizeof(e));
 		if (sceIoDread(d, &e) <= 0)
 			break;
 		if (e.d_name[0] == '.')
 			continue;
-		if (snprintf(path, sizeof(path), "%s/%s", dir, e.d_name) >= (int)sizeof(ui.file[0]))
+		if (snprintf(path, sizeof(path), "%s/%s", dir, e.d_name) >= (int)sizeof(found[0].path))
 			continue;
 		if (SCE_S_ISDIR(e.d_stat.st_mode)) {
 			if (depth < 3)
 				find_pictures(path, depth + 1);
 		} else if (ends_with(path, ".png") || ends_with(path, ".jpg") || ends_with(path, ".jpeg")) {
-			strcpy(ui.file[ui.files++], path);
+			uint64_t when = when_of(&e.d_stat.st_mtime);
+			struct Found *f = &found[ui.files];
+			if (ui.files == PICTURES) {
+				for (int i = 0; i < PICTURES; i++)
+					oldest = found[i].when < found[oldest].when ? i : oldest;
+				f = &found[oldest];
+				if (f->when >= when)
+					continue;
+			} else
+				ui.files++;
+			strcpy(f->path, path);
+			f->when = when;
+			f->size = (uint32_t)e.d_stat.st_size;
 		}
 	}
 	sceIoDclose(d);
+}
+
+static int newer(const void *a, const void *b) {
+	const struct Found *x = a, *y = b;
+	return x->when != y->when ? (x->when < y->when ? 1 : -1) : strcmp(y->path, x->path);
+}
+
+static void list_pictures(void) {
+	find_pictures(OWN_DIR, 0);
+	find_pictures("ux0:picture", 0);
+	qsort(found, (size_t)ui.files, sizeof(found[0]), newer);
+	for (int i = 0; i < ui.files; i++)
+		strcpy(ui.file[i], found[i].path);
 }
 
 /* A picture for the guide, side by side pixels; NULL if it can't be used. */
@@ -189,15 +224,63 @@ static unsigned char *open_choice(int c, int *w, int *h) {
 	return px;
 }
 
+/* Another name if the picture is changed. */
+static void thumb_path(int c, char *to, size_t size) {
+	uint64_t h = 14695981039346656037ull;
+	const struct Found *f = &found[c - CHOICE_FILE];
+	for (const char *s = f->path; *s; s++)
+		h = (h ^ (unsigned char)*s) * 1099511628211ull;
+	h = (h ^ f->when) * 1099511628211ull;
+	h = (h ^ f->size) * 1099511628211ull;
+	snprintf(to, size, THUMBS "/%08x%08x.thumb", (unsigned)(h >> 32), (unsigned)h); /* not .png: it is no picture to choose */
+}
+
+/* Only so many are kept in memory. */
+static void forget_one(int added) {
+	static int held[160], n;
+	if (n < (int)(sizeof(held) / sizeof(held[0]))) {
+		held[n++] = added;
+		return;
+	}
+	for (int i = 0; i < n; i++)
+		if (!ui_shows(&ui, held[i])) {
+			free(ui.thumb[held[i]]);
+			ui.thumb[held[i]] = NULL;
+			memmove(held + i, held + i + 1, (size_t)(n - i - 1) * sizeof(held[0]));
+			held[n - 1] = added;
+			return;
+		}
+}
+
 static void make_thumb(int c) {
-	int w, h;
+	char path[80];
+	int w, h, len = 0;
+	if (c >= CHOICE_FILE) {
+		thumb_path(c, path, sizeof(path));
+		char *kept = read_all(path, &len);
+		unsigned char *px = kept ? picture_read((unsigned char *)kept, len, &w, &h) : NULL;
+		free(kept);
+		if (px && w == THUMB && h == THUMB) {
+			ui.thumb[c] = (uint32_t *)(void *)px;
+			forget_one(c);
+			return;
+		}
+		free(px);
+	}
 	unsigned char *px = open_choice(c, &w, &h);
 	uint32_t *small = px ? calloc(THUMB * THUMB, 4) : NULL;
 	if (small)
 		picture_fit((unsigned char *)small, THUMB, 0, 0, THUMB, THUMB, px, w, h);
+	free(px);
 	ui.thumb[c] = small;
 	ui.broken[c] = !small;
-	free(px);
+	if (!small || c < CHOICE_FILE)
+		return;
+	forget_one(c);
+	unsigned char *png = picture_png((unsigned char *)small, THUMB, THUMB, &len);
+	if (png && !write_all(path, (char *)png, len))
+		sceIoRemove(path);
+	free(png);
 }
 
 static int empty_folder(const char *dir) {
@@ -406,6 +489,40 @@ static int set_parts(int retry) {
 
 /* ---- the buttons ---- */
 
+static int write_lists(void) {
+	static char b[PICTURES * 170];
+	size_t at = (size_t)snprintf(b, sizeof(b), "order=%s\n", ui.oldest_first ? "oldest" : "newest");
+	for (int i = ui.recents - 1; i >= 0; i--)
+		at += (size_t)snprintf(b + at, sizeof(b) - at, "used=%s\n", ui.file[ui.recent[i] - CHOICE_FILE]);
+	for (int i = 0; i < ui.files; i++)
+		if (ui.favourite[i])
+			at += (size_t)snprintf(b + at, sizeof(b) - at, "favourite=%s\n", ui.file[i]);
+	sceIoMkdir("ur0:data", 0777);
+	sceIoMkdir(VC_DIR, 0777);
+	return write_all(LISTS, b, (int)at);
+}
+
+static void read_lists(void) {
+	int len = 0;
+	char *t = read_all(LISTS, &len);
+	for (char *s = t ? strtok(t, "\n") : NULL; s; s = strtok(NULL, "\n")) {
+		char *v = strchr(s, '=');
+		if (!v)
+			continue;
+		*v++ = 0;
+		if (!strcmp(s, "order"))
+			ui.oldest_first = !strcmp(v, "oldest");
+		for (int i = 0; i < ui.files; i++)
+			if (!strcmp(ui.file[i], v)) {
+				if (!strcmp(s, "used"))
+					ui_used(&ui, CHOICE_FILE + i);
+				else if (!strcmp(s, "favourite"))
+					ui.favourite[i] = 1;
+			}
+	}
+	free(t);
+}
+
 static int write_choices(void) {
 	char b[700] = "";
 	size_t at = 0;
@@ -454,6 +571,8 @@ static void save(int retry) {
 		return;
 	}
 	ui.installed = 1;
+	ui_used(&ui, ui.choice);
+	write_lists();
 	ui_saved(&ui);
 	/* Every time: the list may have been changed but not read again last time. */
 	int reloaded = taiReloadConfig() >= 0;
@@ -483,7 +602,9 @@ static void restore(void) {
 	sceIoRmdir(VC_LIVE);
 	empty_folder(VC_SONY);
 	sceIoRmdir(VC_SONY);
-	static const char *const FILES[] = {VC_CONFIG, VC_PLUGIN, VC_CELLS, VC_GUARD, VC_BOOT};
+	empty_folder(THUMBS);
+	sceIoRmdir(THUMBS);
+	static const char *const FILES[] = {LISTS, VC_CONFIG, VC_PLUGIN, VC_CELLS, VC_GUARD, VC_BOOT};
 	for (unsigned i = 0; i < sizeof(FILES) / sizeof(FILES[0]); i++) {
 		sceIoRemove(FILES[i]);
 		left |= exists(FILES[i]);
@@ -514,8 +635,7 @@ static void find_crash(char *to, size_t size) {
 			continue;
 		n++;
 		t = e.d_stat.st_mtime;
-#define WHEN(t) (((((uint64_t)(t).year * 13 + (t).month) * 32 + (t).day) * 24 + (t).hour) * 3600 + (t).minute * 60u + (t).second)
-		if (!newest[0] || WHEN(t) > WHEN(best)) {
+		if (!newest[0] || when_of(&t) > when_of(&best)) {
 			best = t;
 			snprintf(newest, sizeof(newest), "%.63s", e.d_name);
 		}
@@ -561,22 +681,38 @@ static const char *tail(const char *s, size_t most) {
 	return line && line[1] ? line + 1 : t;
 }
 
+/* How long drawing takes on a real Vita, by what is on the screen. */
+enum { T_THEMES, T_SLIDE, T_COLOURS, T_PICTURES, T_GRID, T_COPY, T_COUNT };
+static struct { uint64_t us; int n; } took[T_COUNT];
+static void add_time(int what, uint64_t since) {
+	took[what].us += sceKernelGetProcessTimeWide() - since;
+	took[what].n++;
+}
+static void list_times(char *to, size_t size) {
+	static const char *const NAMES[T_COUNT] = {"themes", "slide", "colours", "pictures", "grid", "copy"};
+	size_t at = (size_t)snprintf(to, size, "ms:");
+	for (int i = 0; i < T_COUNT; i++)
+		if (took[i].n && at < size)
+			at += (size_t)snprintf(to + at, size - at, " %s %d", NAMES[i], (int)(took[i].us / 1000 / (unsigned)took[i].n));
+}
+
 /* Everything, as a file and to read, and the ends of the logs as a code for one photo. */
 static void report(void) {
 	static const char *const LOGS[] = {VC_LOG_HOME, VC_LOG_BEFORE, VC_LOG};
 	static const char *const TITLES[] = {"home screen", "home screen, the start before", "Settings"};
-	static const size_t SHARE[] = {270, 190, 80};
+	static const size_t SHARE[] = {250, 160, 70};
 	static char brief[CODE_TEXT + 1];
-	char states[HP_COUNT + 1] = "", boot = get_state(VC_BOOT), crash[180], plugins[220];
+	char states[HP_COUNT + 1] = "", boot = get_state(VC_BOOT), crash[180], plugins[220], times[90];
 	for (int p = 0; p < HP_COUNT; p++) {
 		char c = get_state(VC_HOME_FILES[p]);
 		states[p] = c ? c : '-';
 	}
 	find_crash(crash, sizeof(crash));
 	list_plugins(plugins, sizeof(plugins));
-	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " APP_VERSION "/" VC_VERSION " %s boot %c plugin %s\n%s%.150s\n", states, boot ? boot : '-',
-	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", crash, plugins);
-	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " APP_VERSION " with plugin " VC_VERSION ", parts %s, start %c\n%s%s%s", states, boot ? boot : '-', crash, plugins, notes);
+	list_times(times, sizeof(times));
+	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " APP_VERSION "/" VC_VERSION " %s boot %c plugin %s\n%s\n%s%.150s\n", states, boot ? boot : '-',
+	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", times, crash, plugins);
+	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " APP_VERSION " with plugin " VC_VERSION ", parts %s, start %c\n%s\n%s%s%s", states, boot ? boot : '-', times, crash, plugins, notes);
 	for (int i = 0; i < 3; i++) {
 		int len = 0;
 		char *t = read_all(LOGS[i], &len);
@@ -652,18 +788,25 @@ static void show(int soft) {
 	uint32_t *t = before;
 	before = now;
 	now = t;
+	uint64_t start = sceKernelGetProcessTimeWide();
 	ui_draw(&ui, now);
+	if (!ui.above && ui.mode != HELP && ui.mode != LOG)
+		add_time(ui.mode == GRID ? T_GRID : ui.mode == EDIT ? (ui.part == P_GUIDE ? T_PICTURES : T_COLOURS) : ui.pos & 255 ? T_SLIDE : T_THEMES, start);
 	for (int i = 1; soft && i < 5; i++) {
 		blend((Canvas){fb[back], SCREEN_W, SCREEN_H}, before, now, i * 256 / 5);
 		flip();
 	}
+	start = sceKernelGetProcessTimeWide();
 	memcpy(fb[back], now, SCREEN_W * SCREEN_H * 4);
+	add_time(T_COPY, start);
 	flip();
 }
 
 static void act(Action a) {
 	if (a == DO_REPORT)
 		report();
+	if (a == DO_LISTS)
+		write_lists();
 	if (a != DO_SAVE && a != DO_RETRY && a != DO_ORIGINAL && a != DO_RESTORE)
 		return;
 	ui.above = BUSY;
@@ -706,13 +849,15 @@ static void hello(void) {
 	ui.installed = plugin_on();
 	sceIoMkdir("ux0:data", 0777);
 	sceIoMkdir(OWN_DIR, 0777);
-	find_pictures(OWN_DIR, 0);
-	find_pictures("ux0:picture", 0);
+	sceIoMkdir(THUMBS, 0777);
+	list_pictures();
+	read_lists();
 	char *cfg = read_all(VC_CONFIG, &len);
 	if (cfg) {
 		for (int i = 0; i < VC_PARTS; i++)
 			ui.on[i] = vc_colour(cfg, i, &ui.colour[i]);
 		ui.choice = choice_from(cfg, "guide");
+		ui_used(&ui, ui.choice);
 	}
 	free(cfg);
 	if (ui.choice != CHOICE_SONY)
@@ -779,7 +924,7 @@ int main(void) {
 		sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
 		uint64_t t = sceKernelGetProcessTimeWide();
 		int ms = (int)((t - then) / 1000);
-		ms = ms < 1 ? 1 : ms > 60 ? 60 : ms;
+		ms = ms < 1 ? 1 : ms > 200 ? 200 : ms;
 		then = t;
 
 		unsigned fresh = pad.buttons & ~last;
@@ -797,10 +942,10 @@ int main(void) {
 			}
 		if (touch.reportNum && touching >= 0) {
 			int nx = touch.report[0].x / 2, ny = touch.report[0].y / 2;
-			int scroll = ui.scroll;
+			int scroll = ui.scroll + ui.down;
 			if (!touching || nx != x || ny != y) {
 				act(ui_touch(&ui, touching ? MOVE : DOWN, nx, ny));
-				redraw |= ui.slider >= 0 || ui.scroll != scroll;
+				redraw |= ui.slider >= 0 || ui.scroll + ui.down != scroll;
 			}
 			x = nx, y = ny;
 			touching = 1;
@@ -814,7 +959,9 @@ int main(void) {
 		redraw |= ui_tick(&ui, ms);
 		int quiet = !redraw && !pad.buttons && !touch.reportNum; /* time to get things ready, one at a time */
 		if (quiet && (want = ui_wants(&ui)) >= 0) {
-			make_thumb(want);
+			do /* several, if they are quick: drawing takes longer */
+				make_thumb(want);
+			while (sceKernelGetProcessTimeWide() - t < 200000 && (want = ui_wants(&ui)) >= 0);
 			redraw = 1;
 		} else if (quiet)
 			ui_idle(&ui);

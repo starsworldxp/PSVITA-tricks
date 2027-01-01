@@ -196,6 +196,10 @@ static uint32_t sample(const uint32_t *src, int sw, int sh, int fx, int fy, int 
 	const uint32_t *row = src + y0 * sw, *next = src + imin(y0 + 1, sh - 1) * sw;
 	uint32_t u = (uint32_t)fx >> 8 & 255, v = (uint32_t)fy >> 8 & 255;
 	uint32_t q[4] = {row[x0], row[imin(x0 + 1, sw - 1)], next[x0], next[imin(x0 + 1, sw - 1)]};
+	if (alpha && (q[0] & q[1] & q[2] & q[3]) >> 24 == 255) { /* solid, as most are: dividing is slow here */
+		*alpha = 256;
+		alpha = NULL;
+	}
 	if (!alpha)
 		return over(over(q[0], q[1], u), over(q[2], q[3], u), v);
 	uint32_t k[4] = {(256 - u) * (256 - v), u * (256 - v), (256 - u) * v, u * v}, sum = 0, rgb[3] = {0};
@@ -314,7 +318,9 @@ static const signed char CHECK[] = {4, 13, 9, 18, 20, 6, -2};
 static const signed char WIFI[] = {2, 10, 5, 7, 9, 5, 12, 5, 15, 5, 19, 7, 22, 10, -1, 6, 14, 9, 12, 12, 11, 15, 12, 18, 14, -1, 12, 18, 12, 18, -2};
 static const signed char BOOK[] = {12, 7, 9, 5, 4, 5, 4, 18, 9, 18, 12, 20, 15, 18, 20, 18, 20, 5, 15, 5, 12, 7, 12, 20, -2};
 static const signed char MARK[] = {12, 5, 12, 13, -1, 12, 18, 12, 18, -2};
-static const signed char *const ICONS[] = {CROSS, CIRCLE, SQUARE, DOTS, HELP, UNDO, BIN, CHECK, WIFI, BOOK, MARK};
+static const signed char TRIANGLE[] = {12, 5, 20, 19, 4, 19, 12, 5, -2};
+static const signed char HEART[] = {12, 19, 5, 12, 4, 9, 6, 6, 9, 6, 12, 9, 15, 6, 18, 6, 20, 9, 19, 12, 12, 19, -2};
+static const signed char *const ICONS[] = {CROSS, CIRCLE, SQUARE, DOTS, HELP, UNDO, BIN, CHECK, WIFI, BOOK, MARK, TRIANGLE, HEART};
 
 static float from_line(float px, float py, float ax, float ay, float bx, float by) {
 	float vx = bx - ax, vy = by - ay, n = vx * vx + vy * vy, t = n > 0 ? ((px - ax) * vx + (py - ay) * vy) / n : 0;
@@ -384,6 +390,11 @@ void image(const uint32_t *src, int sw, int sh, Box b, int r, Way way) {
 				a = cover(outside(b, r, x, y));
 			if (!a)
 				continue;
+			if (same && way == CLEARLY) {
+				uint32_t p = src[(y - b.y) * sw + x - b.x], solid = p >> 24;
+				row[x] = over(row[x], p, (uint32_t)a * (solid + (solid >> 7)) >> 8);
+				continue;
+			}
 			uint32_t p = sample(src, sw, sh, imax((x - b.x) * step_x + step_x / 2 - 32768, 0), fy, way == CLEARLY ? &clear : NULL);
 			row[x] = over(row[x], p, (uint32_t)(a * clear >> 8));
 		}

@@ -44,8 +44,9 @@ minute, without a restart.
 ## Use your own picture
 
 1. Put a PNG or JPEG in `ux0:picture`, or save one in the Vita's browser.
-2. In the app, press **Customise**, tap the picture and choose yours.
-3. Press **Done**.
+2. In the app, press **Customise**, tap the picture, then **See all**. The newest pictures come first; press △ to flip the order.
+3. Press □ on a picture to make it a favourite. Favourites and the last ones you used are then right there, without **See all**.
+4. Press **Done**.
 
 It can be up to 4096 pixels wide and high.
 

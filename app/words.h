@@ -3,7 +3,7 @@
 #define WORDS_H
 
 /* What main.c does for the screen. */
-typedef enum { DO_NOTHING, DO_SAVE, DO_RETRY, DO_ORIGINAL, DO_RESTORE, DO_REPORT, DO_PICTURE } Action;
+typedef enum { DO_NOTHING, DO_SAVE, DO_RETRY, DO_ORIGINAL, DO_RESTORE, DO_REPORT, DO_LISTS } Action;
 
 typedef struct {
 	const char *title, *text; /* %s: names of parts */

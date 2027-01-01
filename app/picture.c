@@ -326,6 +326,11 @@ static unsigned char *smaller(unsigned char *px, int *w, int *h) {
 	return less ? less : px;
 }
 
+unsigned char *picture_read(const unsigned char *file, int len, int *w, int *h) {
+	int n;
+	return stbi_load_from_memory(file, len, w, h, &n, 4);
+}
+
 unsigned char *picture_open(const unsigned char *file, int len, int *w, int *h) {
 	int n;
 	if (!stbi_info_from_memory(file, len, w, h, &n) || *w < 1 || *h < 1 || *w > 4096 || *h > 4096)

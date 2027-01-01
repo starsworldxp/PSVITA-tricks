@@ -19,6 +19,9 @@ int picture_size(const unsigned char *file, int len, int *w, int *h);
  * is made smaller. NULL if it can't be read or is more than 4096 wide or high. */
 unsigned char *picture_open(const unsigned char *file, int len, int *w, int *h);
 
+/* As it is in the file. */
+unsigned char *picture_read(const unsigned char *file, int len, int *w, int *h);
+
 /* src as large as fits in the middle of the box x, y, w, h of dst (dw wide). */
 void picture_fit(unsigned char *dst, int dw, int x, int y, int w, int h, const unsigned char *src, int sw, int sh);
 

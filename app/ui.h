@@ -7,21 +7,24 @@
 #include "../shared.h"
 #include "words.h"
 
-#define APP_VERSION "0.95"
+#define APP_VERSION "0.96"
 #define HELP_AT "github.com/starsworldxp/\nPSVITA-tricks/issues" /* too long for one line */
 
 #define SCREEN_W 960
 #define SCREEN_H 544
 #define THUMB 104  /* the pictures as shown, THUMB by THUMB */
-#define PICTURES 200
+#define PICTURES 1500
+#define RECENTS 6
+#define SHORTCUTS 24 /* how many favourites are in the short row */
 #define THEMES 7
 #define SWATCHES 13
 #define CODE_VERSION 20 /* the largest: its dots are still big enough for a phone */
 #define CODE_TEXT 858   /* what fits in that */
 #define CODE_BYTES 3918
 
-/* THEMED: choosing a theme. EDIT: one's own colours. HELP: the log as a code. LOG: to read. */
-typedef enum { THEMED, EDIT, HELP, LOG } Mode;
+/* THEMED: choosing a theme. EDIT: one's own colours. HELP: the log as a code. LOG: to read.
+ * GRID: all pictures. */
+typedef enum { THEMED, EDIT, HELP, LOG, GRID } Mode;
 typedef enum { NOTHING, MENU, ALERT, BUSY } Above; /* what is in front of that */
 typedef enum { K_UP = 1, K_DOWN = 2, K_LEFT = 4, K_RIGHT = 8, K_CROSS = 16, K_CIRCLE = 32,
                K_SQUARE = 64, K_TRIANGLE = 128, K_L = 256, K_R = 512, K_SELECT = 1024, K_START = 2048 } Key;
@@ -52,7 +55,12 @@ typedef struct {
 	struct { int swatch, shade, hue; } pick[VC_PARTS];
 	int scroll;       /* of the row of pictures */
 	char file[PICTURES][160];
-	int files;
+	int files;                /* the newest first */
+	char favourite[PICTURES];
+	int recent[RECENTS], recents; /* the last ones used, as choices */
+	int oldest_first;
+	int cell, down, speed;    /* GRID: which one, how far down, and how fast it still glides (dots a second) */
+	int finger, down_then, stopped;
 	uint32_t *thumb[CHOICES]; /* THUMB by THUMB, or NULL so far */
 	char broken[CHOICES];     /* can't be used */
 
@@ -72,6 +80,8 @@ void ui_init(Ui *ui);
 void ui_code(Ui *ui, const char *text); /* text of up to CODE_TEXT letters */
 void ui_saved(Ui *ui);                  /* what is chosen now is what is saved; back to the themes */
 void ui_say(Ui *ui, const Words *w, const char *names);
+void ui_used(Ui *ui, int choice);       /* it goes to the front of the last ones used */
+int ui_shows(const Ui *ui, int choice); /* whether a picture is, or may soon be, on the screen */
 int ui_wants(const Ui *ui);             /* a picture that is to be seen and has no thumb yet, or -1 */
 Action ui_key(Ui *ui, Key k);
 Action ui_touch(Ui *ui, Finger f, int x, int y);

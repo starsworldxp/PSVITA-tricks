@@ -187,7 +187,7 @@ void ui_code(Ui *ui, const char *s) {
 
 /* ---- where things are ---- */
 
-typedef enum { SOLID, CLEAR, PINK, PALE, DANGER } Kind;
+typedef enum { SOLID, CLEAR, PINK, PALE, DANGER, FLAT } Kind;
 typedef struct { Box at; Key key; const char *label; Kind kind; } Button;
 
 static const Box SHEET = {24, 370, 912, 156};
@@ -195,6 +195,38 @@ static const Box SHEET = {24, 370, 912, 156};
 static Box swatch_box(int i) { return (Box){50 + i * (860 - SWATCH_SIZE) / (SWATCHES - 1), 416, SWATCH_SIZE, SWATCH_SIZE}; }
 #define TILE 88
 #define TILE_STEP 104
+/* The short row of pictures: Sony's, ours, the way to all of them, favourites, then the last ones used. */
+#define ALL (-1)
+static int short_row(const Ui *ui, int *list) {
+	int n = 0, hearts = 0;
+	list[n++] = CHOICE_SONY;
+	list[n++] = CHOICE_OURS;
+	if (ui->files)
+		list[n++] = ALL;
+	for (int i = 0; i < ui->files && hearts < SHORTCUTS; i++)
+		if (ui->favourite[i]) {
+			list[n++] = CHOICE_FILE + i;
+			hearts++;
+		}
+	const int first = n - hearts;
+	for (int i = 0; i < ui->recents; i++) {
+		int there = 0;
+		for (int k = first; k < n; k++)
+			there |= list[k] == ui->recent[i];
+		if (!there)
+			list[n++] = ui->recent[i];
+	}
+	return n;
+}
+#define ROW_MOST (3 + SHORTCUTS + RECENTS)
+
+/* GRID */
+#define COLUMNS 8
+#define CELL_STEP 114
+#define GRID_TOP 84
+static Box cell_box(const Ui *ui, int i) { return (Box){29 + i % COLUMNS * CELL_STEP, GRID_TOP + 8 + i / COLUMNS * CELL_STEP - ui->down, THUMB, THUMB}; }
+static int cell_choice(const Ui *ui, int i) { return CHOICE_FILE + (ui->oldest_first ? ui->files - 1 - i : i); }
+
 static Box tile_box(const Ui *ui, int i) { return (Box){50 + i * TILE_STEP - ui->scroll, 422, TILE, TILE}; }
 static const Box LR[2] = {{340, 382, 44, 30}, {576, 382, 44, 30}};
 /* The parts on the page as it is drawn in EDIT. */
@@ -219,6 +251,7 @@ static Box alert_box(const Ui *ui) {
 	return (Box){(SCREEN_W - ALERT_W) / 2, (SCREEN_H - h) / 2 - 16, ALERT_W, h};
 }
 
+#define BUTTONS_MOST 4
 static int buttons(const Ui *ui, Button *b) {
 	int n = 0;
 	if (ui->above == BUSY)
@@ -239,6 +272,11 @@ static int buttons(const Ui *ui, Button *b) {
 	} else if (ui->mode == EDIT) {
 		b[n++] = (Button){{24, 58, 142, 50}, K_CIRCLE, "Cancel", CLEAR};
 		b[n++] = (Button){{806, 58, 130, 50}, K_CROSS, "Done", SOLID};
+	} else if (ui->mode == GRID) {
+		b[n++] = (Button){{24, 17, 118, 50}, K_CIRCLE, "Back", FLAT};
+		b[n++] = (Button){{398, 17, 196, 50}, K_TRIANGLE, ui->oldest_first ? "Oldest first" : "Newest first", FLAT};
+		b[n++] = (Button){{604, 17, 184, 50}, K_SQUARE, ui->favourite[cell_choice(ui, ui->cell) - CHOICE_FILE] ? "Unfavourite" : "Favourite", FLAT};
+		b[n++] = (Button){{798, 17, 138, 50}, K_CROSS, "Choose", SOLID};
 	} else if (ui->mode == HELP) {
 		b[n++] = (Button){{28, 468, 124, 52}, K_CIRCLE, "Back", SOLID};
 		b[n++] = (Button){{164, 468, 176, 52}, K_SQUARE, "Read the log", CLEAR};
@@ -259,25 +297,121 @@ static int limit(int v, int low, int high) { return v < low ? low : v > high ? h
 static void move_card(Ui *ui, int by) { ui->card = limit(ui->card + by, 0, cards(ui) - 1); }
 
 static void scroll_to(Ui *ui, int to) {
-	int most = (CHOICE_FILE + ui->files) * TILE_STEP - 16 - 860;
+	int list[ROW_MOST], most = short_row(ui, list) * TILE_STEP - 16 - 860;
 	ui->scroll = limit(to, 0, most > 0 ? most : 0);
 }
 
-static Action choose(Ui *ui, int c) {
-	if (c < 0 || c >= CHOICE_FILE + ui->files)
+/* So that the picture in use is in sight. */
+static void find_choice(Ui *ui) {
+	int list[ROW_MOST], n = short_row(ui, list);
+	for (int i = 0; i < n; i++) {
+		int x = tile_box(ui, i).x;
+		if (list[i] == ui->choice && x < 50)
+			scroll_to(ui, ui->scroll + x - 50 - TILE_STEP / 2);
+		else if (list[i] == ui->choice && x + TILE > 910)
+			scroll_to(ui, ui->scroll + x + TILE - 910 + TILE_STEP / 2);
+	}
+	scroll_to(ui, ui->scroll);
+}
+
+static void step_choice(Ui *ui, int by) {
+	int list[ROW_MOST], n = short_row(ui, list), at = 0;
+	for (int i = 0; i < n; i++)
+		at = list[i] == ui->choice ? i : at;
+	at += by;
+	if (at > 0 && at < n && list[at] == ALL)
+		at += by;
+	if (at < 0 || at >= n)
+		return;
+	ui->choice = list[at];
+	find_choice(ui);
+}
+
+void ui_used(Ui *ui, int choice) {
+	int at = 0;
+	if (choice < CHOICE_FILE)
+		return;
+	while (at < ui->recents && ui->recent[at] != choice)
+		at++;
+	if (at == ui->recents && ui->recents < RECENTS)
+		ui->recents++;
+	for (at = at < RECENTS ? at : RECENTS - 1; at > 0; at--)
+		ui->recent[at] = ui->recent[at - 1];
+	ui->recent[0] = choice;
+}
+
+/* ---- all pictures ---- */
+
+static void glide_to(Ui *ui, int down) {
+	int rows = (ui->files + COLUMNS - 1) / COLUMNS, most = GRID_TOP + 8 + rows * CELL_STEP + 14 - SCREEN_H;
+	ui->down = limit(down, 0, most > 0 ? most : 0);
+}
+
+static void to_cell(Ui *ui, int cell) {
+	ui->cell = limit(cell, 0, ui->files - 1);
+	ui->speed = 0;
+	Box b = cell_box(ui, ui->cell);
+	if (b.y < GRID_TOP + 8)
+		glide_to(ui, ui->down + b.y - GRID_TOP - 8);
+	else if (b.y + b.h > SCREEN_H - 14)
+		glide_to(ui, ui->down + b.y + b.h - SCREEN_H + 14);
+}
+
+static void open_grid(Ui *ui) {
+	if (!ui->files)
+		return;
+	ui->mode = GRID;
+	ui->down = ui->speed = ui->finger = 0;
+	ui->cell = 0;
+	for (int i = 0; i < ui->files; i++)
+		if (cell_choice(ui, i) == ui->choice)
+			to_cell(ui, i);
+}
+
+static Action grid_key(Ui *ui, Key k) {
+	int c = cell_choice(ui, ui->cell), by = 0;
+	switch (k) {
+	case K_LEFT: by = -1; break;
+	case K_RIGHT: by = 1; break;
+	case K_UP: by = ui->cell >= COLUMNS ? -COLUMNS : 0; break;
+	case K_DOWN: by = ui->cell / COLUMNS < (ui->files - 1) / COLUMNS ? COLUMNS : 0; break;
+	case K_L: by = -4 * COLUMNS; break;
+	case K_R: by = 4 * COLUMNS; break;
+	case K_CIRCLE:
+		ui->mode = EDIT;
+		find_choice(ui);
 		return DO_NOTHING;
-	ui->choice = c;
-	int x = tile_box(ui, c).x;
-	if (x < 50)
-		scroll_to(ui, ui->scroll + x - 50 - TILE_STEP / 2);
-	else if (x + TILE > 910)
-		scroll_to(ui, ui->scroll + x + TILE - 910 + TILE_STEP / 2);
-	return DO_PICTURE;
+	case K_TRIANGLE:
+		ui->oldest_first = !ui->oldest_first;
+		ui->down = 0;
+		to_cell(ui, 0);
+		return DO_LISTS;
+	case K_SQUARE:
+		ui->favourite[c - CHOICE_FILE] = !ui->favourite[c - CHOICE_FILE];
+		return DO_LISTS;
+	case K_CROSS:
+		if (ui->broken[c]) {
+			ui_say(ui, &BAD_PICTURE, "");
+			return DO_NOTHING;
+		}
+		ui->choice = c;
+		ui_used(ui, c);
+		ui->mode = EDIT;
+		find_choice(ui);
+		return DO_LISTS;
+	default:
+		return DO_NOTHING;
+	}
+	if (by)
+		to_cell(ui, ui->cell + by);
+	return DO_NOTHING;
 }
 
 static void go(Ui *ui, int part) {
 	ui->part = part;
 	ui->row = 0;
+	if (part == P_GUIDE)
+		find_choice(ui);
 }
 
 static void slide(Ui *ui, int i, int value) { /* value: of 100 */
@@ -364,8 +498,13 @@ Action ui_key(Ui *ui, Key k) {
 		}
 		if (k == K_CROSS)
 			return save(ui);
-		if (ui->part == P_GUIDE)
-			return by ? choose(ui, ui->choice + by) : DO_NOTHING;
+		if (ui->part == P_GUIDE) {
+			if (by)
+				step_choice(ui, by);
+			if (k == K_SQUARE)
+				open_grid(ui);
+			return DO_NOTHING;
+		}
 		if (k == K_UP || k == K_DOWN)
 			ui->row = limit(ui->row + (k == K_DOWN ? 1 : -1), 0, sliders(ui));
 		if (by && !ui->row)
@@ -374,6 +513,8 @@ Action ui_key(Ui *ui, Key k) {
 			slide(ui, ui->row - 1, slid(ui, ui->row - 1) + 2 * by);
 		return DO_NOTHING;
 	}
+	case GRID:
+		return grid_key(ui, k);
 	case HELP:
 		if (k == K_CIRCLE)
 			ui->mode = THEMED;
@@ -392,7 +533,7 @@ Action ui_key(Ui *ui, Key k) {
 }
 
 static Action tap(Ui *ui, int x, int y) {
-	Button b[4];
+	Button b[BUTTONS_MOST];
 	int n = buttons(ui, b);
 	for (int i = 0; i < n; i++)
 		if (inside(b[i].at, x, y, 6))
@@ -412,14 +553,30 @@ static Action tap(Ui *ui, int x, int y) {
 			move_card(ui, x < 150 ? -1 : 1);
 		else if (x >= 190 && x < 770)
 			return ui_key(ui, K_SQUARE);
+	} else if (ui->mode == GRID && y >= GRID_TOP) {
+		for (int i = 0; i < ui->files; i++)
+			if (inside(cell_box(ui, i), x, y, 4)) {
+				if (i == ui->cell) /* once to mark it, once more to take it */
+					return grid_key(ui, K_CROSS);
+				to_cell(ui, i);
+				break;
+			}
 	} else if (ui->mode == EDIT && y >= SHEET.y) {
 		for (int i = 0; i < 2; i++)
 			if (inside(LR[i], x, y, 12) && y < 416)
 				return ui_key(ui, i ? K_R : K_L);
 		if (ui->part == P_GUIDE) {
-			for (int i = 0; i < CHOICE_FILE + ui->files; i++)
-				if (inside(tile_box(ui, i), x, y, 6))
-					return choose(ui, i);
+			int list[ROW_MOST], count = short_row(ui, list);
+			for (int i = 0; i < count; i++)
+				if (inside(tile_box(ui, i), x, y, 6)) {
+					if (list[i] == ALL) {
+						open_grid(ui);
+						break;
+					}
+					ui->choice = list[i];
+					find_choice(ui);
+					break;
+				}
 		} else {
 			for (int i = 0; i < SWATCHES; i++)
 				if (inside(swatch_box(i), x, y, 9)) {
@@ -444,7 +601,11 @@ Action ui_touch(Ui *ui, Finger f, int x, int y) {
 	if (f == DOWN) {
 		ui->touch_x = x;
 		ui->touch_y = y;
-		ui->scroll_from = ui->scroll;
+		ui->scroll_from = ui->mode == GRID ? ui->down : ui->scroll;
+		ui->down_then = ui->down;
+		ui->finger = 1;
+		ui->stopped = ui->speed != 0; /* a touch stops it; that is no tap */
+		ui->speed = 0;
 		ui->slider = -1;
 		for (int i = 0; ui->mode == EDIT && !ui->above && i < sliders(ui); i++)
 			if (inside(slider_box(ui, i), x, y, 11))
@@ -462,7 +623,12 @@ Action ui_touch(Ui *ui, Finger f, int x, int y) {
 	}
 	if (f == MOVE && ui->mode == EDIT && ui->part == P_GUIDE && !ui->above && ui->touch_y >= 416 && abs(dx) > 14)
 		scroll_to(ui, ui->scroll_from - dx);
+	if (f == MOVE && ui->mode == GRID && !ui->above && ui->touch_y >= GRID_TOP && (abs(dy) > 14 || ui->down != ui->scroll_from))
+		glide_to(ui, ui->scroll_from - dy);
 	if (f != UP)
+		return DO_NOTHING;
+	ui->finger = 0;
+	if (ui->stopped)
 		return DO_NOTHING;
 	if (abs(dx) <= 14 && abs(dy) <= 14)
 		return tap(ui, ui->touch_x, ui->touch_y);
@@ -473,7 +639,29 @@ Action ui_touch(Ui *ui, Finger f, int x, int y) {
 	return DO_NOTHING;
 }
 
+/* The pictures follow the finger, and glide on when it lets go. */
+static int tick_grid(Ui *ui, int ms) {
+	if (ui->finger) {
+		ui->speed = (ui->speed + (ui->down - ui->down_then) * 1000 / ms) / 2;
+		ui->down_then = ui->down;
+		return 0;
+	}
+	if (abs(ui->speed) < 60) {
+		ui->speed = 0;
+		return 0;
+	}
+	int was = ui->down;
+	glide_to(ui, was + ui->speed * ms / 1000);
+	ui->speed -= ui->speed * ms / 500;
+	if (ui->down == was)
+		ui->speed = 0;
+	return 1;
+}
+
 int ui_tick(Ui *ui, int ms) {
+	if (ui->mode == GRID)
+		return tick_grid(ui, ms);
+	ms = ms > 60 ? 60 : ms; /* with slow frames, still a slide and not a jump */
 	int target = ui->card * 256, left = target - ui->pos, step = left * ms / 90;
 	if (!left)
 		return 0;
@@ -483,15 +671,37 @@ int ui_tick(Ui *ui, int ms) {
 	return 1;
 }
 
+int ui_shows(const Ui *ui, int choice) {
+	int list[ROW_MOST], n = short_row(ui, list);
+	if (choice == ui->choice || choice == ui->saved.choice)
+		return 1;
+	for (int i = 0; i < n; i++)
+		if (list[i] == choice)
+			return 1;
+	if (ui->mode != GRID || choice < CHOICE_FILE)
+		return 0;
+	int i = choice - CHOICE_FILE;
+	int y = cell_box(ui, ui->oldest_first ? ui->files - 1 - i : i).y;
+	return y > GRID_TOP - THUMB && y < SCREEN_H;
+}
+
+static int wanted(const Ui *ui, int c) { return c >= CHOICE_OURS && !ui->thumb[c] && !ui->broken[c]; }
+
 int ui_wants(const Ui *ui) {
-	if (ui->choice >= CHOICE_OURS && !ui->thumb[ui->choice] && !ui->broken[ui->choice])
+	if (wanted(ui, ui->choice))
 		return ui->choice;
-	if (ui->mode == EDIT && ui->part == P_GUIDE)
-		for (int i = CHOICE_OURS; i < CHOICE_FILE + ui->files; i++) {
+	if (ui->mode == EDIT && ui->part == P_GUIDE) {
+		int list[ROW_MOST], n = short_row(ui, list);
+		for (int i = 0; i < n; i++) {
 			int x = tile_box(ui, i).x;
-			if (x > 24 - TILE && x < 936 && !ui->thumb[i] && !ui->broken[i])
-				return i;
+			if (x > 24 - TILE && x < 936 && wanted(ui, list[i]))
+				return list[i];
 		}
+	}
+	if (ui->mode == GRID)
+		for (int i = ui->down / CELL_STEP * COLUMNS; i < ui->files && cell_box(ui, i).y < SCREEN_H; i++)
+			if (wanted(ui, cell_choice(ui, i)))
+				return cell_choice(ui, i);
 	return -1;
 }
 
@@ -584,7 +794,7 @@ static void backdrop_of(const Look *l, uint32_t to[WASH_H][WASH_W]) {
 		}
 }
 
-static void backdrop(const Ui *ui) {
+static void backdrop(const Ui *ui, int dark) { /* of 256 */
 	uint32_t a[WASH_H][WASH_W], b[WASH_H][WASH_W];
 	int from = limit(ui->pos / 256, 0, cards(ui) - 1), t = ui->pos & 255;
 	Look l = card_look(ui, from);
@@ -596,6 +806,9 @@ static void backdrop(const Ui *ui) {
 			for (int x = 0; x < WASH_W; x++)
 				a[y][x] = mix(a[y][x], b[y][x], t);
 	}
+	for (int y = 0; y < WASH_H; y++)
+		for (int x = 0; x < WASH_W; x++)
+			a[y][x] = mix(a[y][x], 0x180412, dark);
 	wash((const uint32_t(*)[WASH_W])a);
 }
 
@@ -607,7 +820,7 @@ static void themes(const Ui *ui, uint32_t *px) {
 		if (abs(i * 256 - ui->pos) < 400)
 			card_picture(ui, i);
 	draw_to((Canvas){px, SCREEN_W, SCREEN_H});
-	backdrop(ui);
+	backdrop(ui, 0);
 	for (int near = 1; near >= 0; near--) /* the one in front last */
 		for (int i = 0; i < n; i++) {
 			int off = i * 256 - ui->pos, far = limit(abs(off), 0, 256);
@@ -666,6 +879,36 @@ static void rainbow(Box b) {
 	draw_within((Box){0, 0, 0, 0});
 }
 
+static void tile(const Ui *ui, int c, Box b, int r) {
+	const int mid = b.w / 2;
+	round_box(b, r, 0xF8F0FD, 0xEADDF6, 256);
+	if (ui->broken[c])
+		icon(I_MARK, b.x + mid - 20, b.y + mid - 20, 40, 4, 0x9A86A6);
+	else if (ui->thumb[c])
+		image(ui->thumb[c], THUMB, THUMB, b, r, CLEARLY);
+	else
+		icon(I_DOTS, b.x + mid - 15, b.y + mid - 15, 30, 5, 0xB9A6C6);
+	if (c >= CHOICE_FILE && ui->favourite[c - CHOICE_FILE]) {
+		round_box((Box){b.x + b.w - 30, b.y + b.h - 30, 26, 26}, 13, ACCENT, ACCENT, 256);
+		icon(I_HEART, b.x + b.w - 26, b.y + b.h - 26, 18, 4, WHITE);
+	}
+}
+
+static void grid(const Ui *ui) {
+	char many[40];
+	text(SUB, 160, 15, WHITE, "All pictures");
+	snprintf(many, sizeof(many), "%d of %d", ui->cell + 1, ui->files);
+	text(TINY, 160, 44, 0xE8D6E2, many);
+	draw_within((Box){0, GRID_TOP, SCREEN_W, SCREEN_H - GRID_TOP});
+	for (int i = ui->down / CELL_STEP * COLUMNS; i < ui->files && cell_box(ui, i).y < SCREEN_H; i++) {
+		Box b = cell_box(ui, i);
+		if (i == ui->cell)
+			round_box((Box){b.x - 5, b.y - 5, b.w + 10, b.h + 10}, 23, WHITE, WHITE, 256);
+		tile(ui, cell_choice(ui, i), b, 18);
+	}
+	draw_within((Box){0, 0, 0, 0});
+}
+
 static void edit(const Ui *ui) {
 	Look l;
 	memcpy(l.on, ui->on, sizeof(l.on));
@@ -686,24 +929,22 @@ static void edit(const Ui *ui) {
 	middle(SUB, 381, INK, PART_NAMES[ui->part]);
 	if (ui->part == P_GUIDE) {
 		draw_within((Box){34, SHEET.y, SHEET.w - 20, SHEET.h});
-		for (int i = 0; i < CHOICE_FILE + ui->files; i++) {
+		int list[ROW_MOST], n = short_row(ui, list);
+		for (int i = 0; i < n; i++) {
 			Box b = tile_box(ui, i);
 			if (b.x > 940 || b.x + b.w < 20)
 				continue;
-			if (i == ui->choice)
+			if (list[i] == ui->choice)
 				choice_ring(b, 22);
-			if (i == CHOICE_SONY) {
+			if (list[i] == CHOICE_SONY) {
 				round_box(b, 22, 0xF26A35, 0xDE5222, 256);
 				text(TINY, b.x + (b.w - text_width(TINY, "Original", 8)) / 2, b.y + 34, WHITE, "Original");
-				continue;
-			}
-			round_box(b, 22, 0xF8F0FD, 0xEADDF6, 256);
-			if (ui->broken[i])
-				icon(I_MARK, b.x + 24, b.y + 24, 40, 4, 0x9A86A6);
-			else if (ui->thumb[i])
-				image(ui->thumb[i], THUMB, THUMB, (Box){b.x + 5, b.y + 5, b.w - 10, b.h - 10}, 17, CLEARLY);
-			else
-				icon(I_DOTS, b.x + 29, b.y + 29, 30, 5, 0xB9A6C6);
+			} else if (list[i] == ALL) {
+				round_box(b, 22, WHITE, WHITE, 256);
+				icon(I_SQUARE, b.x + 32, b.y + 18, 24, 2.6f, INK);
+				text(TINY, b.x + (b.w - text_width(TINY, "See all", 7)) / 2, b.y + 50, INK, "See all");
+			} else
+				tile(ui, list[i], b, 22);
 		}
 		draw_within((Box){0, 0, 0, 0});
 		return;
@@ -751,7 +992,6 @@ static void alert(const Ui *ui) {
 }
 
 static void help(const Ui *ui) {
-	dim(60);
 	int side = ui->code[0] ? qrcodegen_getSize(ui->code) : 0, dot = side ? 524 / (side + 8) : 0, all = (side + 8) * dot;
 	if (side) {
 		Box b = {SCREEN_W - all - 10, (SCREEN_H - all) / 2, all, all};
@@ -796,10 +1036,10 @@ static void reading(const Ui *ui) {
 }
 
 static void button(const Ui *ui, const Button *b) {
-	static const uint32_t INKS[] = {INK, WHITE, WHITE, INK, WHITE};
+	static const uint32_t INKS[] = {INK, WHITE, WHITE, INK, WHITE, WHITE};
 	uint32_t ink = INKS[b->kind];
 	const int r = b->at.h / 2;
-	int sign = b->key == K_CROSS ? I_CROSS : b->key == K_CIRCLE ? I_CIRCLE : b->key == K_SQUARE ? I_SQUARE : -1;
+	int sign = b->key == K_CROSS ? I_CROSS : b->key == K_CIRCLE ? I_CIRCLE : b->key == K_SQUARE ? I_SQUARE : b->key == K_TRIANGLE ? I_TRIANGLE : -1;
 	int start = b->key == K_START, lead = sign >= 0 ? 30 : start ? 64 : 0;
 	if (b->kind == CLEAR) {
 		shadow(b->at, r, 18, 7, 0x200518, 70);
@@ -807,7 +1047,9 @@ static void button(const Ui *ui, const Button *b) {
 	} else if (b->kind == SOLID) {
 		shadow(b->at, r, 18, 7, 0x200518, 90);
 		round_box(b->at, r, WHITE, WHITE, 256);
-	} else if (b->kind == PALE)
+	} else if (b->kind == FLAT)
+		round_box(b->at, r, WHITE, WHITE, 50);
+	else if (b->kind == PALE)
 		round_box(b->at, r, 0, 0, 26);
 	else
 		round_box(b->at, r, b->kind == PINK ? ACCENT : RED, b->kind == PINK ? ACCENT : RED, 256);
@@ -822,7 +1064,7 @@ static void button(const Ui *ui, const Button *b) {
 }
 
 void ui_draw(Ui *ui, uint32_t *px) {
-	Button b[4];
+	Button b[BUTTONS_MOST];
 	Above above = ui->above;
 	draw_to((Canvas){px, SCREEN_W, SCREEN_H});
 	if (ui->mode == THEMED)
@@ -830,8 +1072,10 @@ void ui_draw(Ui *ui, uint32_t *px) {
 	else if (ui->mode == EDIT)
 		edit(ui);
 	else {
-		backdrop(ui);
-		if (ui->mode == HELP)
+		backdrop(ui, ui->mode == HELP ? 60 : ui->mode == GRID ? 110 : 0);
+		if (ui->mode == GRID)
+			grid(ui);
+		else if (ui->mode == HELP)
 			help(ui);
 		else
 			reading(ui);

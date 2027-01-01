@@ -10,7 +10,7 @@ typedef struct { uint32_t *px; int w, h; } Canvas; /* pixels 0xAABBGGRR, side by
 typedef struct { int x, y, w, h; } Box;
 
 /* What the signs are made of: lines between points of a 24 by 24 square. */
-typedef enum { I_CROSS, I_CIRCLE, I_SQUARE, I_DOTS, I_HELP, I_UNDO, I_BIN, I_CHECK, I_WIFI, I_BOOK, I_MARK } Icon;
+typedef enum { I_CROSS, I_CIRCLE, I_SQUARE, I_DOTS, I_HELP, I_UNDO, I_BIN, I_CHECK, I_WIFI, I_BOOK, I_MARK, I_TRIANGLE, I_HEART } Icon;
 
 uint32_t mix(uint32_t a, uint32_t b, int t); /* t of 256 from a to b */
 

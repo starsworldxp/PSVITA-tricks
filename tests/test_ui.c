@@ -163,24 +163,103 @@ int main(int argc, char **argv) {
 	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
 	ui.files = 30;
 	ui.broken[CHOICE_FILE] = 1;
-	assert(ui_wants(&ui) == CHOICE_FILE + 1);
-	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice == CHOICE_SONY);
-	assert(ui_key(&ui, K_LEFT) == DO_NOTHING);
-	assert(tap(50 + 2 * 104 + 40, 460) == DO_PICTURE && ui.choice == CHOICE_FILE);
-	shot("picture");
-	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* a damaged one isn't saved */
+	assert(ui_wants(&ui) < 0); /* none of them in the short row yet */
+	ui_key(&ui, K_LEFT);
+	assert(ui.choice == CHOICE_SONY);
+	ui_key(&ui, K_LEFT);
+	assert(ui.choice == CHOICE_SONY);
+	for (int i = 0; i < 5; i++)
+		ui_key(&ui, K_RIGHT);
+	assert(ui.choice == CHOICE_OURS); /* past the way to all of them is nothing yet */
+	ui.files = 0;
+	ui_key(&ui, K_SQUARE);
+	assert(ui.mode == EDIT); /* no pictures, nothing to open */
+
+	/* all pictures */
+	ui.files = 1000;
+	for (int i = CHOICE_FILE + 1; i < CHOICE_FILE + 40; i++)
+		ui.thumb[i] = ui.thumb[CHOICE_OURS];
+	assert(tap(50 + 2 * 104 + 40, 460) == DO_NOTHING && ui.mode == GRID && ui.cell == 0);
+	assert(ui_wants(&ui) < 0);
+	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* a damaged one isn't taken */
 	ui_key(&ui, K_CROSS);
+	ui_key(&ui, K_UP);
+	ui_key(&ui, K_LEFT);
+	assert(ui.cell == 0 && ui.down == 0);
+	ui_key(&ui, K_RIGHT);
+	assert(ui_key(&ui, K_SQUARE) == DO_LISTS && ui.favourite[1]);
+	shot("grid");
+	ui_key(&ui, K_DOWN);
+	assert(ui.cell == 9);
+	for (int i = 0; i < 300; i++)
+		ui_key(&ui, K_DOWN);
+	assert(ui.cell / 8 == 124);
+	shot("gridend");
+	ui_key(&ui, K_R);
+	assert(ui.cell == 999);
+	assert(ui_wants(&ui) >= CHOICE_FILE + 900 && ui_shows(&ui, CHOICE_FILE + 999) && !ui_shows(&ui, CHOICE_FILE + 500));
+	assert(ui_key(&ui, K_TRIANGLE) == DO_LISTS && ui.oldest_first && ui.cell == 0 && ui.down == 0);
+	assert(ui_wants(&ui) == CHOICE_FILE + 999 && ui_shows(&ui, CHOICE_FILE + 999));
+	assert(tap(29 + 114 * 2 + 50, 92 + 114 + 50) == DO_NOTHING && ui.cell == 10);
+	assert(tap(29 + 114 * 2 + 50, 92 + 114 + 50) == DO_LISTS && ui.mode == EDIT && ui.choice == CHOICE_FILE + 989);
+	assert(ui.recents == 1 && ui.recent[0] == ui.choice);
+	ui_key(&ui, K_SQUARE);
+	assert(ui.mode == GRID && ui.cell == 10); /* opens where the chosen one is */
+	ui_key(&ui, K_TRIANGLE);
+
+	/* it follows a finger, glides on, and stops at a touch or at the end */
+	ui_touch(&ui, DOWN, 400, 500);
+	for (int i = 1; i <= 10; i++) {
+		ui_touch(&ui, MOVE, 400, 500 - i * 30);
+		ui_tick(&ui, 50);
+	}
+	assert(ui.down == 300 && ui.speed > 300);
+	ui_touch(&ui, UP, 400, 200);
+	assert(ui.cell == 0);
+	for (int i = 0; i < 5; i++)
+		assert(ui_tick(&ui, 50));
+	assert(ui.down > 350);
+	assert(tap(400, 300) == DO_NOTHING && ui.cell == 0 && !ui_tick(&ui, 16) && ui.speed == 0);
+	for (int i = 0; i < 2000; i++)
+		ui_touch(&ui, DOWN, 400, 100), ui_touch(&ui, MOVE, 400, 540), ui_touch(&ui, UP, 400, 540);
+	assert(ui.down == 0);
+	ui.speed = 3000; /* slow frames: it still comes to rest */
+	for (int i = 0; i < 60; i++)
+		ui_tick(&ui, 200);
+	assert(ui.speed == 0 && ui.down > 0);
+	ui_key(&ui, K_CIRCLE);
+	assert(ui.mode == EDIT);
+
+	/* the short row: favourites, then the last ones used, each once */
+	for (int i = 10; i < 20; i++)
+		ui_used(&ui, CHOICE_FILE + i);
+	ui_used(&ui, CHOICE_FILE + 15);
+	ui_used(&ui, CHOICE_FILE + 1);
+	ui_used(&ui, CHOICE_OURS);
+	assert(ui.recents == RECENTS && ui.recent[0] == CHOICE_FILE + 1 && ui.recent[1] == CHOICE_FILE + 15 && ui.recent[2] == CHOICE_FILE + 19);
+	ui.choice = CHOICE_OURS;
+	ui_key(&ui, K_RIGHT);
+	assert(ui.choice == CHOICE_FILE + 1);
+	ui_key(&ui, K_RIGHT);
+	assert(ui.choice == CHOICE_FILE + 15);
+	shot("picture");
+	for (int i = 0; i < 20; i++)
+		ui_key(&ui, K_RIGHT);
+	assert(ui.choice == ui.recent[RECENTS - 1]);
+	memset(ui.favourite, 1, 1000);
 	for (int i = 0; i < 60; i++)
 		ui_key(&ui, K_RIGHT);
-	assert(ui.choice == CHOICE_FILE + 29 && ui.scroll == 32 * 104 - 16 - 860);
-	drag(300, 460, 900, 460);
-	assert(ui.choice == CHOICE_FILE + 29 && ui.scroll == 32 * 104 - 16 - 860 - 600);
-	drag(100, 460, 950, 460);
+	assert(ui.choice == CHOICE_FILE + SHORTCUTS - 1 && ui.scroll > 1000);
+	ui_draw(&ui, px);
 	drag(100, 460, 950, 460);
 	drag(100, 460, 950, 460);
 	drag(100, 460, 950, 460);
 	assert(ui.scroll == 0);
-	ui.files = 0;
+	ui.broken[ui.choice] = 1;
+	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* nor saved */
+	ui_key(&ui, K_CROSS);
+	memset(ui.favourite, 0, sizeof(ui.favourite));
+	ui.files = ui.recents = 0;
 	ui.choice = CHOICE_OURS;
 
 	/* their own, saved, comes first */
