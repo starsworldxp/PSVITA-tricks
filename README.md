@@ -36,7 +36,7 @@ _Give your PS Vita's home screen new colors, from an app on the Vita itself!_
 
 1. Download `VitaColors.vpk` and copy it to your Vita.
 2. Open it in VitaShell to install it. Say yes when it asks about extended permissions.
-3. Open **Vita Colors**. Swipe to a theme and press **X**, or press **Square** to customise it first.
+3. Open **Vita Colors**. Swipe to a theme and press **X**, or press **Square** to customize it first.
 4. Turn the Vita fully off, then on. Start your hack again if it doesn't start by itself.
 5. Leave the Vita on the home screen for two minutes while the colors are switched on one by one.
 6. For the Settings page, tap **Settings** on the home screen and leave its page open for 20 seconds, once.
@@ -60,7 +60,7 @@ Everything works by touch or with the buttons.
 
 ## Change one part at a time
 
-Press **Customise** on any theme:
+Press **Customize** on any theme:
 
 | Part | What it changes |
 | --- | --- |
@@ -72,11 +72,11 @@ Press **Customise** on any theme:
 
 ## Shuffle
 
-Press **△** in Customise for a random matching look.
+Press **△** in Customize for a random matching look.
 
 ## Keep your own themes
 
-- Press **Start** (Keep) in Customise to save a look and its picture. You can keep up to three.
+- Press **Start** (Keep) in Customize to save a look and its picture. You can keep up to three.
 - They come first in the row of themes. Press **△** on one to remove it.
 
 <div align="center"><img src="docs/my-theme.png" width="60%" alt="A theme of your own"></div>
@@ -84,8 +84,8 @@ Press **△** in Customise for a random matching look.
 ## Use your own picture
 
 - Put a PNG or JPEG in `ux0:picture`, or save one in the Vita's browser. It can be up to 4096 pixels wide and high.
-- In the app, press **Customise**, tap the picture, then **See all**. The newest come first; **△** flips the order.
-- **□** makes a picture a favourite. Favourites and the last ones you used are then right there, without **See all**.
+- In the app, press **Customize**, tap the picture, then **See all**. The newest come first; **△** flips the order.
+- **□** makes a picture a favorite. Favorites and the last ones you used are then right there, without **See all**.
 - The app keeps a copy of a picture you save, so you can move or delete the photo.
 
 ## Remove it
@@ -155,7 +155,7 @@ or another shared library. All apps share one copy of those, so a hook there sen
 ## License
 
 [MIT License](LICENSE). The software is provided as is, without warranty of any kind, and its authors are not liable for any
-damage from using it. Parts made by others have their own licences, in [THIRD_PARTY.md](THIRD_PARTY.md).
+damage from using it. Parts made by others have their own licenses, in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 This is an unofficial project, not made or approved by Sony. PlayStation and PS Vita are trademarks of Sony Interactive
 Entertainment.

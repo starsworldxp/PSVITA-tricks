@@ -316,7 +316,7 @@ static int mode_buttons(const Ui *ui, Button *b) {
 	int n = 0;
 	if (ui->mode == THEMED) {
 		b[n++] = (Button){{258, 464, 212, 56}, K_CROSS, in_use(ui, ui->card) ? "In use" : "Use theme", SOLID};
-		b[n++] = (Button){{484, 464, 212, 56}, K_SQUARE, "Customise", CLEAR};
+		b[n++] = (Button){{484, 464, 212, 56}, K_SQUARE, "Customize", CLEAR};
 		b[n++] = (Button){{782, 464, 154, 56}, K_START, "Menu", CLEAR};
 		if (ui->card < ui->mines)
 			b[n++] = (Button){{24, 464, 184, 56}, K_TRIANGLE, "Remove", CLEAR};
@@ -328,7 +328,7 @@ static int mode_buttons(const Ui *ui, Button *b) {
 	} else if (ui->mode == GRID) {
 		b[n++] = (Button){{24, 17, 118, 50}, K_CIRCLE, "Back", FLAT};
 		b[n++] = (Button){{398, 17, 196, 50}, K_TRIANGLE, ui->oldest_first ? "Oldest first" : "Newest first", FLAT};
-		b[n++] = (Button){{604, 17, 184, 50}, K_SQUARE, ui->favourite[cell_choice(ui, ui->cell) - CHOICE_FILE] ? "Unfavourite" : "Favourite", FLAT};
+		b[n++] = (Button){{604, 17, 184, 50}, K_SQUARE, ui->favourite[cell_choice(ui, ui->cell) - CHOICE_FILE] ? "Unfavorite" : "Favorite", FLAT};
 		b[n++] = (Button){{798, 17, 138, 50}, K_CROSS, "Choose", SOLID};
 	} else if (ui->mode == HELP) {
 		b[n++] = (Button){{28, 468, 124, 52}, K_CIRCLE, "Back", SOLID};

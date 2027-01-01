@@ -60,7 +60,7 @@ static const Words
 	NO_PICTURE = {.title = "Couldn't open your picture",
 		.text = "Nothing was changed. Choose your picture again, or another one."},
 	PICTURE_GONE = {.title = "Your picture has gone",
-		.text = "It was moved or deleted. Choose another one in Customise."},
+		.text = "It was moved or deleted. Choose another one in Customize."},
 	SOME_PICTURES = {.title = "Saved, but not all of it",
 		.text = "One of the pictures couldn't be made. Restart your Vita to see the rest."},
 	NO_PLUGIN = {.title = "Couldn't save",

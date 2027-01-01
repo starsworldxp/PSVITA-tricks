@@ -54,7 +54,7 @@ https://github.com/googlefonts/Michroma-font
 
 Copyright 2011 The Michroma Project Authors (https://github.com/googlefonts/Michroma-font)
 
-Under the SIL Open Font License, Version 1.1: the same licence as Inter's, in full below.
+Under the SIL Open Font License, Version 1.1: the same license as Inter's, in full below.
 
 ## Inter (app/font.h is made from it)
 
