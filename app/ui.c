@@ -280,6 +280,7 @@ static int mode_buttons(const Ui *ui, Button *b) {
 	} else if (ui->mode == EDIT) {
 		b[n++] = (Button){{24, 58, 142, 50}, K_CIRCLE, "Cancel", CLEAR};
 		b[n++] = (Button){{806, 58, 130, 50}, K_CROSS, "Done", SOLID};
+		b[n++] = (Button){{630, 58, 164, 50}, K_TRIANGLE, "Shuffle", CLEAR};
 	} else if (ui->mode == GRID) {
 		b[n++] = (Button){{24, 17, 118, 50}, K_CIRCLE, "Back", FLAT};
 		b[n++] = (Button){{398, 17, 196, 50}, K_TRIANGLE, ui->oldest_first ? "Oldest first" : "Newest first", FLAT};
@@ -415,6 +416,21 @@ static Action grid_key(Ui *ui, Key k) {
 	return DO_NOTHING;
 }
 
+/* A new matching look: a bright page, a darker clock and a pale top bar in one colour.
+ * Each press moves far round the wheel, so the next one is never much like the last. */
+static void shuffle(Ui *ui) {
+	static const int SHADE[VC_PARTS] = {50, 68, 12, 55};
+	int hue = (ui->pick[VC_SETTINGS].hue + 137) % 360;
+	for (int p = 0; p < VC_PARTS; p++) {
+		ui->pick[p].swatch = S_OWN;
+		ui->pick[p].hue = hue;
+		ui->pick[p].shade = SHADE[p];
+		ui->on[p] = 1;
+		ui->colour[p] = shaded(S_OWN, hue, SHADE[p]);
+	}
+	ui->row = 0;
+}
+
 static void go(Ui *ui, int part) {
 	ui->part = part;
 	ui->row = 0;
@@ -506,6 +522,8 @@ Action ui_key(Ui *ui, Key k) {
 		}
 		if (k == K_CROSS)
 			return save(ui);
+		if (k == K_TRIANGLE)
+			shuffle(ui);
 		if (ui->part == P_GUIDE) {
 			if (by)
 				step_choice(ui, by);
@@ -1289,7 +1307,7 @@ static void paint_help(const Ui *ui, const int *a) {
 	int y = 24;
 	text(SUB, 32, y, WHITE, "If your Vita freezes");
 	y += 32;
-	y += line * paragraph(BODY, 32, y, 374, 0xF6E6F1, "Hold the power button for 30 seconds, then turn it on. Your colours stay off until you run your hack.", 1);
+	y += line * paragraph(BODY, 32, y, 374, 0xF6E6F1, "Hold the power button for 30 seconds, then turn it on. With Enso, hold L while it starts to skip plugins.", 1);
 	y += 18;
 	text(SUB, 32, y, WHITE, "Report a problem");
 	y += 32;

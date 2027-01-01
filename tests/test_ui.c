@@ -65,7 +65,7 @@ static void drag(int x, int y, int to_x, int to_y) {
 /* Every message fits, with the longest names in it, and so do the words on its buttons. */
 static void words(void) {
 	const Words *all[] = {&SAVED_RESTART, &SAVED_RESTART_OPEN, &SAVED_LIVE, &SAVED_ORIGINAL, &OPEN_PAGE, &STILL_TRYING, &ALREADY_ORIGINAL,
-	                      &ASK_REMOVE, &REMOVED, &PART_LEFT, &UPDATED, &FROZE, &BOOT_FAILED, &SETTINGS_FAILED, &BAD_PICTURE, &SOME_PICTURES,
+	                      &ASK_REMOVE, &REMOVED, &PART_LEFT, &UPDATED, &FROZE, &BOOT_FAILED, &SETTINGS_FAILED, &BAD_PICTURE, &SOME_PICTURES, &NO_PICTURE, &PICTURE_GONE,
 	                      &NO_PLUGIN, &NO_SPACE, &NO_LIST, &NOT_REMOVED};
 	for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
 		const Words *w = all[i];
@@ -134,6 +134,23 @@ int main(int argc, char **argv) {
 
 	/* one's own colours */
 	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == EDIT && ui.part == VC_SETTINGS);
+	{ /* shuffle: all four parts, different each time, and Cancel takes it back */
+		static Ui s;
+		s = ui;
+		uint32_t before = s.colour[VC_SETTINGS];
+		assert(ui_key(&s, K_TRIANGLE) == DO_NOTHING && s.mode == EDIT);
+		for (int i = 0; i < VC_PARTS; i++)
+			assert(s.on[i] && s.colour[i] <= 0xFFFFFF);
+		uint32_t first = s.colour[VC_SETTINGS];
+		assert(first != before);
+		ui_key(&s, K_TRIANGLE);
+		assert(s.colour[VC_SETTINGS] != first);
+		assert(ui_key(&s, K_CIRCLE) == DO_NOTHING && s.colour[VC_SETTINGS] == before);
+	}
+	ui_key(&ui, K_TRIANGLE);
+	shot("shuffle");
+	ui_key(&ui, K_CIRCLE);
+	ui_key(&ui, K_SQUARE);
 	uint32_t was = ui.colour[VC_SETTINGS];
 	assert(was == ui.saved.look.colour[VC_SETTINGS]); /* opening it changes nothing */
 	for (int i = 0; i < 20; i++)

@@ -18,11 +18,13 @@ Pick a ready-made theme, or press **Customise** and change any part on its own:
 | **Battery** | The filling of the battery icon |
 | **Picture** | The picture next to User's Guide on the Settings page. Use your own, or Plum the kitten |
 
+Press **△ Shuffle** in Customise for a random matching look.
+
 Everything works by touch or with the buttons.
 
 ## Before you install
 
-- **Tested on one PS Vita, on firmware 3.74.** Other firmware may work, but nobody has tried it yet.
+- **Tested on one PS Vita, on firmware 3.65** with Ensō, showing 3.74 through version spoofing. Other firmware may work, but nobody has tried it yet.
 - It is a plugin for the home screen, so a fault in it can freeze the home screen. A restart turns it off: see
   [If the Vita freezes](#if-the-vita-freezes).
 - You need a hacked Vita with HENkaku or h-encore, and [VitaShell](https://github.com/TheOfficialFloW/VitaShell).

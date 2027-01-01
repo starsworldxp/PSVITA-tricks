@@ -34,6 +34,7 @@ int taiReloadConfig(void); /* in the library, but not in its header */
 #define REPORT_COPY OWN_DIR "/log.txt" /* in a folder, as VitaShell lists those before files */
 #define THUMBS OWN_DIR "/thumbs" /* the pictures, small, so that they needn't be opened again: some 10 KB each */
 #define LISTS VC_DIR "/pictures.cfg" /* favourites and the last ones used */
+#define KEPT VC_DIR "/kept" /* a copy of each picture that was saved, in case the photo goes */
 #define REPORT_SPARE VC_DIR "/report.txt"
 
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; /* a big photo, opened, takes 64 and as much again while opening */
@@ -215,6 +216,13 @@ static void list_pictures(void) {
 }
 
 /* A picture for the guide, side by side pixels; NULL if it can't be used. */
+static void kept_path(const char *file, char *to, size_t size) {
+	uint64_t h = 14695981039346656037ull;
+	for (const char *s = file; *s; s++)
+		h = (h ^ (unsigned char)*s) * 1099511628211ull;
+	snprintf(to, size, KEPT "/%08x%08x.png", (unsigned)(h >> 32), (unsigned)h);
+}
+
 static unsigned char *open_choice(int c, int *w, int *h) {
 	int len = 0;
 	if (c < CHOICE_OURS || c >= CHOICE_FILE + ui.files)
@@ -222,7 +230,39 @@ static unsigned char *open_choice(int c, int *w, int *h) {
 	char *file = read_upto(c == CHOICE_OURS ? "app0:kitty.png" : ui.file[c - CHOICE_FILE], &len, 24 * 1024 * 1024);
 	unsigned char *px = file ? picture_open((unsigned char *)file, len, w, h) : NULL;
 	free(file);
+	if (!px && c >= CHOICE_FILE) { /* moved, deleted or damaged: our copy of it */
+		char path[80];
+		kept_path(ui.file[c - CHOICE_FILE], path, sizeof(path));
+		file = read_upto(path, &len, 4 * 1024 * 1024);
+		px = file ? picture_read((unsigned char *)file, len, w, h) : NULL;
+		free(file);
+	}
 	return px;
+}
+
+/* Puts a copy by, small enough to take little room and large enough for the page. */
+static void keep_copy(int c, const unsigned char *px, int w, int h) {
+	if (c < CHOICE_FILE || !px)
+		return;
+	int most = w > h ? w : h, nw = w, nh = h, len = 0;
+	if (most > 512) {
+		nw = w * 512 / most > 0 ? w * 512 / most : 1;
+		nh = h * 512 / most > 0 ? h * 512 / most : 1;
+	}
+	unsigned char *small = calloc((size_t)(nw * nh), 4);
+	if (!small)
+		return;
+	picture_fit(small, nw, 0, 0, nw, nh, px, w, h);
+	unsigned char *png = picture_png(small, nw, nh, &len);
+	char path[80];
+	kept_path(ui.file[c - CHOICE_FILE], path, sizeof(path));
+	sceIoMkdir("ur0:data", 0777);
+	sceIoMkdir(VC_DIR, 0777);
+	sceIoMkdir(KEPT, 0777);
+	if (png && !write_all(path, (char *)png, len))
+		sceIoRemove(path);
+	free(png);
+	free(small);
 }
 
 /* Another name if the picture is changed. */
@@ -412,13 +452,11 @@ static int copy_sony(void) {
 static int page_wanted(void) { return ui.on[VC_SETTINGS] || ui.choice != CHOICE_SONY; }
 
 /* From the home screen's copies of Sony's pictures, ours. 1 if all went well. */
-static int make_page(void) {
-	int colour = ui.on[VC_SETTINGS], swap = ui.choice != CHOICE_SONY, ok = 1, found = 0, gw = 0, gh = 0, len;
+static int make_page(const unsigned char *guide, int gw, int gh) {
+	int colour = ui.on[VC_SETTINGS], ok = 1, found = 0, len;
 	uint32_t rgb = ui.colour[VC_SETTINGS];
 	SceIoDirent e;
 	empty_folder(VC_LIVE);
-	unsigned char *guide = swap ? open_choice(ui.choice, &gw, &gh) : NULL;
-	ok = !swap || guide;
 	sceIoMkdir(VC_LIVE, 0777);
 	SceUID d = sceIoDopen(VC_SONY);
 	for (int n = 0; n < 60 && d >= 0; n++) {
@@ -461,7 +499,6 @@ static int make_page(void) {
 		p = picture_plain(rgb, 280, 158, &len);
 		ok &= put_png("default_gate.png", p, len);
 	}
-	free(guide);
 	return ok;
 }
 
@@ -596,6 +633,14 @@ static void save(int retry) {
 		ui_say(&ui, &ALREADY_ORIGINAL, "");
 		return;
 	}
+	/* Their picture first: if it can't be opened, nothing is changed. */
+	int gw = 0, gh = 0;
+	unsigned char *guide = ui.choice != CHOICE_SONY ? open_choice(ui.choice, &gw, &gh) : NULL;
+	if (ui.choice != CHOICE_SONY && !guide) {
+		ui_say(&ui, &NO_PICTURE, "");
+		return;
+	}
+	keep_copy(ui.choice, guide, gw, gh);
 	sceIoMkdir("ur0:data", 0777);
 	sceIoMkdir(VC_DIR, 0777);
 	notes[0] = 0;
@@ -604,6 +649,7 @@ static void save(int retry) {
 	int ok = same || (ours && write_all(VC_PLUGIN, ours, len));
 	free(ours);
 	if (!ok) {
+		free(guide);
 		ui_say(&ui, &NO_PLUGIN, "");
 		return;
 	}
@@ -611,7 +657,8 @@ static void save(int retry) {
 	if (!page_wanted())
 		empty_folder(VC_LIVE);
 	else if ((copied = copy_sony()))
-		page = make_page();
+		page = make_page(guide, gw, gh);
+	free(guide);
 	/* settings.cfg last: that is what the plugin watches. */
 	if (!set_parts(!same || retry) || !write_choices()) {
 		ui_say(&ui, &NO_SPACE, "");
@@ -655,6 +702,8 @@ static void restore(void) {
 	sceIoRmdir(VC_LIVE);
 	empty_folder(VC_SONY);
 	sceIoRmdir(VC_SONY);
+	empty_folder(KEPT);
+	sceIoRmdir(KEPT);
 	empty_folder(THUMBS);
 	sceIoRmdir(THUMBS);
 	static const char *const FILES[] = {LISTS, VC_CONFIG, VC_PLUGIN, VC_CELLS, VC_GUARD, VC_BOOT};
@@ -746,6 +795,14 @@ static void list_times(char *to, size_t size) {
 }
 
 /* Everything, as a file and to read, and the ends of the logs as a code for one photo. */
+/* What was saved for the guide: none, ours, a photo, or our copy of one that has gone. */
+static const char *saved_picture(void) {
+	int c = ui.saved.choice;
+	if (c < CHOICE_FILE)
+		return c == CHOICE_OURS ? "ours" : "none";
+	return exists(ui.file[c - CHOICE_FILE]) ? "photo" : "copy";
+}
+
 static void report(void) {
 	static const char *const LOGS[] = {VC_LOG_HOME, VC_LOG_BEFORE, VC_LOG};
 	static const char *const TITLES[] = {"home screen", "home screen, the start before", "Settings"};
@@ -759,8 +816,8 @@ static void report(void) {
 	find_crash(crash, sizeof(crash));
 	list_plugins(plugins, sizeof(plugins));
 	list_times(times, sizeof(times));
-	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " APP_VERSION "/" VC_VERSION " %s boot %c plugin %s\n%s\n%s%.150s\n", states, boot ? boot : '-',
-	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", times, crash, plugins);
+	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " APP_VERSION "/" VC_VERSION " %s boot %c plugin %s pic %s\n%s\n%s%.150s\n", states, boot ? boot : '-',
+	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", saved_picture(), times, crash, plugins);
 	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " APP_VERSION " with plugin " VC_VERSION ", parts %s, start %c\n%s\n%s%s%s", states, boot ? boot : '-', times, crash, plugins, notes);
 	for (int i = 0; i < 3; i++) {
 		int len = 0;
@@ -794,9 +851,14 @@ static void report(void) {
 static int next_page(void) {
 	if (!ui.installed || !plugin_same() || !page_wanted() || !exists(VC_SONY_DONE) || get_state(VC_HOME_FILES[HP_PAGE]) || ui.broken[ui.choice])
 		return 0;
+	int gw = 0, gh = 0;
+	unsigned char *guide = ui.choice != CHOICE_SONY ? open_choice(ui.choice, &gw, &gh) : NULL;
+	if (ui.choice != CHOICE_SONY && !guide)
+		return 0; /* the page stays as it is */
 	notes[0] = 0;
-	if (!make_page())
+	if (!make_page(guide, gw, gh))
 		note("not every picture could be made\n");
+	free(guide);
 	return set_state(VC_HOME_FILES[HP_PAGE], VC_TRY) && set_state(VC_HOME_FILES[HP_COPY], VC_KEEP) && write_choices();
 }
 
@@ -873,13 +935,26 @@ static int choice_from(const char *cfg, const char *key) {
 		for (int i = 0; i < ui.files; i++)
 			if (strlen(ui.file[i]) == len && !strncmp(ui.file[i], v, len))
 				return CHOICE_FILE + i;
-		return CHOICE_SONY;
+		/* Not among the pictures listed: still there all the same, or we have a copy. */
+		char path[160], copy[80];
+		if (len >= sizeof(path))
+			return CHOICE_SONY;
+		memcpy(path, v, len);
+		path[len] = 0;
+		kept_path(path, copy, sizeof(copy));
+		if (!exists(path) && !exists(copy))
+			return CHOICE_SONY;
+		int i = ui.files < PICTURES ? ui.files++ : PICTURES - 1;
+		strcpy(ui.file[i], path);
+		strcpy(found[i].path, path);
+		found[i].when = found[i].size = 0;
+		return CHOICE_FILE + i;
 	}
 	return CHOICE_SONY;
 }
 
 static void hello(void) {
-	int len = 0;
+	int len = 0, gone = 0;
 	char names[120];
 	ui.installed = plugin_on();
 	sceIoMkdir("ux0:data", 0777);
@@ -892,11 +967,20 @@ static void hello(void) {
 		for (int i = 0; i < VC_PARTS; i++)
 			ui.on[i] = vc_colour(cfg, i, &ui.colour[i]);
 		ui.choice = choice_from(cfg, "guide");
+		gone = ui.choice == CHOICE_SONY && strstr(cfg, "guide=") != NULL;
 		ui_used(&ui, ui.choice);
 	}
 	free(cfg);
 	if (ui.choice != CHOICE_SONY)
 		got_thumb(ui.choice, small_picture(ui.choice));
+	if (ui.choice >= CHOICE_FILE) { /* chosen before there were copies */
+		char copy[80];
+		int w, h;
+		kept_path(ui.file[ui.choice - CHOICE_FILE], copy, sizeof(copy));
+		unsigned char *px = exists(copy) ? NULL : open_choice(ui.choice, &w, &h);
+		keep_copy(ui.choice, px, w, h);
+		free(px);
+	}
 	ui_saved(&ui);
 	if (!ui.installed && ui.choice == CHOICE_SONY)
 		ui.choice = ui.saved.choice = CHOICE_OURS; /* the themes come with the kitten, until someone chooses */
@@ -911,6 +995,8 @@ static void hello(void) {
 		ui_say(&ui, &FROZE, names);
 	} else if (boot >= '0' + VC_BOOT_LIMIT) {
 		ui_say(&ui, &BOOT_FAILED, "");
+	} else if (gone) {
+		ui_say(&ui, &PICTURE_GONE, "");
 	} else if (running() && (next_page() || (get_state(VC_HOME_FILES[HP_PAGE]) == VC_TRY && !list_parts(names, sizeof(names), "0")))) {
 		ui_say(&ui, &OPEN_PAGE, "");
 	} else if (list_parts(names, sizeof(names), "T0P") || get_state(VC_HOME_FILES[HP_COPY]) == VC_TRY || get_state(VC_HOME_FILES[HP_COPY]) == VC_OFF) {
