@@ -217,7 +217,7 @@ int main(int argc, char **argv) {
 	assert(tap(300, 20) == DO_NOTHING && ui.part == VC_BAR);
 	assert(tap(700, 300) == DO_NOTHING && ui.part == VC_SETTINGS);
 	assert(tap(598, 397) == DO_NOTHING && ui.part == VC_ICONS);
-	assert(tap(50 + 68 + 21, 437) == DO_NOTHING && ui.colour[VC_ICONS] == 0xFF4D57);
+	assert(tap(50 + 54 + 21, 437) == DO_NOTHING && ui.colour[VC_ICONS] == 0xE647B6);
 	ui_key(&ui, K_R);
 	shot("customise");
 

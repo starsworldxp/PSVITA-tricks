@@ -17,23 +17,26 @@
 
 static const char *const PART_NAMES[PARTS] = {"Page", "Clock", "Top bar", "Battery", "Picture"};
 
-/* The order on the screen, from Settings' own look to the last theme. */
+/* In their order on the screen. Each: the page, a darker clock, a pale top bar and the battery, all of one colour. */
 static const struct { const char *name; uint32_t colour[VC_PARTS]; } THEME[THEMES] = {
 	{"Blossom", {0xE647B6, 0xC2208F, 0xF6D3F2, 0xE538B1}},
-	{"Gold", {0xB7A871, 0x5F552E, 0xCEC4A0, 0xB7A871}},
-	{"Sand", {0xCEC4A0, 0xFFFFFF, 0xB7A871, 0xFFFFFF}},
 	{"Mint", {0x1FAF8B, 0x0B6B54, 0xCFF3E7, 0x1FAF8B}},
-	{"Sky", {0x2F95F0, 0x0A5AA8, 0xD6ECFF, 0x2F95F0}},
-	{"Lavender", {0x8E62E0, 0x5A2FB0, 0xE6DAFF, 0x8E5BE8}},
-	{"Midnight", {0x3F49C8, 0xD5D8FF, 0x1B1D4D, 0x8C92FF}},
 	{"Aqua", {0x22B8D6, 0x08667A, 0xD5F5FB, 0x22B8D6}},
-	{"Berry", {0x9E2A5E, 0xFFFFFF, 0x4A0E2C, 0xF08AB8}},
-	{"Graphite", {0x4A4A52, 0xFFFFFF, 0x1C1C1E, 0x9AA3B5}},
+	{"Sky", {0x2F95F0, 0x0A5AA8, 0xD6ECFF, 0x2F95F0}},
+	{"Midnight", {0x3F49C8, 0x252C8A, 0xD9DCFF, 0x3F49C8}},
+	{"Lavender", {0x8E62E0, 0x5A2FB0, 0xE6DAFF, 0x8E5BE8}},
+	{"Berry", {0x9E2A5E, 0x7A1C46, 0xF7D9E6, 0x9E2A5E}},
+	{"Gold", {0xB7A871, 0x5F552E, 0xF0E9CF, 0xB7A871}},
+	{"Sand", {0xCEC4A0, 0x6E6445, 0xF6F1E1, 0xC2B58A}},
+	{"Frost", {0xD6E2EC, 0x4A6076, 0xF4F8FC, 0x9DB8CF}},
+	{"Graphite", {0x4A4A52, 0x2C2C30, 0xE3E3E8, 0x6A6A74}},
 };
 static const uint32_t ORIGINAL[VC_PARTS] = {0x6FA800, 0xF6F6F6, 0x30323A, 0x7DB81E};
 
-enum { S_ORIGINAL, S_WHITE = 10, S_BLACK, S_OWN };
-static const uint32_t SWATCH[SWATCHES] = {0, 0xFF4D57, 0xFF8C32, 0xFFCC1F, 0x3ECF6A, 0x16BFA6, 0x2F9DFF, 0x5B5FF0, 0xA35BF2, 0xEE62B8, 0xFFFFFF, 0x1C1C1E, 0};
+enum { S_ORIGINAL, S_WHITE = 13, S_BLACK, S_OWN };
+/* The themes' pages in the same order (black is near enough to Graphite), then a red, a yellow, white and black. */
+static const uint32_t SWATCH[SWATCHES] = {0, 0xE647B6, 0x1FAF8B, 0x22B8D6, 0x2F95F0, 0x3F49C8, 0x8E62E0, 0x9E2A5E, 0xB7A871, 0xCEC4A0, 0xD6E2EC,
+	0xFF4D57, 0xFFCC1F, 0xFFFFFF, 0x1C1C1E, 0};
 
 /* ---- colours ---- */
 
@@ -660,7 +663,7 @@ static Action tap(Ui *ui, int x, int y) {
 				}
 		} else {
 			for (int i = 0; i < SWATCHES; i++)
-				if (inside(swatch_box(i), x, y, 9)) {
+				if (inside(swatch_box(i), x, y, 6)) {
 					ui->row = 0;
 					pick(ui, i);
 					break;
@@ -808,6 +811,16 @@ static void guide(const Ui *ui, int choice, Box b) {
 	icon(I_BOOK, b.x + b.w / 4, b.y + b.h / 4, b.w / 2, 3, WHITE);
 }
 
+/* How bright it looks, of 255. */
+static int bright(uint32_t c) { return (int)((c >> 16 & 0xFF) * 77 + (c >> 8 & 0xFF) * 150 + (c & 0xFF) * 29) >> 8; }
+/* So pale that white words on it can hardly be read. */
+static int pale(uint32_t c) { return bright(c) > 180; }
+
+static uint32_t shown_colour(const Ui *ui, int part) { return ui->on[part] ? ui->colour[part] : ORIGINAL[part]; }
+
+/* The Vita writes it in white, on a page with more shade in it than ours: on a pale one, dark here. */
+static void guide_words(int x, int y, int dark) { text(SUB, x, y, dark ? 0x4C5864 : WHITE, "User's Guide"); }
+
 static void gate(int y) {
 	round_box((Box){350, y, 260, 146}, 14, WHITE, WHITE, 44);
 	ring((Box){350, y, 260, 146}, 14, 3, WHITE, 210);
@@ -831,7 +844,7 @@ static void vita(const Ui *ui, const Look *l, int choice) {
 	page((Box){56, 62, SCREEN_W - 112, SCREEN_H - 62}, 12, c[VC_SETTINGS]);
 	gate(116);
 	guide(ui, choice, (Box){140, 306, 126, 126});
-	text(SUB, 286, 354, WHITE, "User's Guide");
+	guide_words(286, 354, pale(c[VC_SETTINGS]));
 }
 
 /* ---- pieces ---- */
@@ -985,6 +998,8 @@ static const Layer *card_layer(const Ui *ui, int card) {
 #define WASH_H 18
 static void backdrop_of(const Look *l, uint32_t to[WASH_H][WASH_W]) {
 	uint32_t base = l->on[VC_SETTINGS] ? l->colour[VC_SETTINGS] : ORIGINAL[VC_SETTINGS], turned;
+	if (pale(base)) /* deeper, for the white words on it */
+		base = mix(base, 0x2C3A4C, (bright(base) - 130) * 256 / 200);
 	/* Its neighbour on the colour wheel, for depth: red and green swapped a little towards blue. */
 	turned = mix(base, (base & 0xFF) << 16 | (base >> 9 & 0x7F) << 8 | 0xD0, 90);
 	for (int y = 0; y < WASH_H; y++)
@@ -1188,9 +1203,9 @@ static void paint_battery(const Ui *ui, const int *a) {
 	image(cell, VC_CELL_W, VC_CELL_H, (Box){893, 6, VC_CELL_W, VC_CELL_H}, 0, CLEARLY);
 }
 static void paint_gate(const Ui *ui, const int *a) {
-	(void)ui, (void)a;
+	(void)ui;
 	gate(76);
-	text(SUB, 214, 277, WHITE, "User's Guide");
+	guide_words(214, 277, a[1]);
 }
 static void paint_guide(const Ui *ui, const int *a) { guide(ui, a[1], (Box){90, 240, THUMB, THUMB}); }
 
@@ -1323,8 +1338,6 @@ static int short_pictures(const Ui *ui, int ms) {
 	return moving;
 }
 
-static uint32_t shown_colour(const Ui *ui, int part) { return ui->on[part] ? ui->colour[part] : ORIGINAL[part]; }
-
 static int edit(const Ui *ui, int ms) {
 	const Box half = {0, 330, SCREEN_W, SCREEN_H - 330};
 	gpu_fill((Place){0, 0, SCREEN_W, 40}, solid(shown_colour(ui, VC_BAR)));
@@ -1332,7 +1345,7 @@ static int edit(const Ui *ui, int ms) {
 	put(piece(ui, paint_light, PAGE, NULL), 0, 0, 0xFFFFFFFF);
 	put(piece(ui, paint_bar, (Box){0, 0, 892, 40}, NULL), 0, 0, solid(shown_colour(ui, VC_ICONS)));
 	put(piece(ui, paint_battery, (Box){893, 6, VC_CELL_W, VC_CELL_H}, (const int[ABOUT]){0, (int)shown_colour(ui, VC_BATTERY)}), 0, 0, 0xFFFFFFFF);
-	put(piece(ui, paint_gate, (Box){200, 70, 420, 250}, NULL), 0, 0, 0xFFFFFFFF);
+	put(piece(ui, paint_gate, (Box){200, 70, 420, 250}, (const int[ABOUT]){0, pale(shown_colour(ui, VC_SETTINGS))}), 0, 0, 0xFFFFFFFF);
 	put(piece(ui, paint_guide, (Box){90, 240, THUMB, THUMB}, (const int[ABOUT]){0, ui->choice, ui->thumb[ui->choice] != NULL}), 0, 0, 0xFFFFFFFF);
 	for (int i = PARTS - 1; i >= 0; i--)
 		if (i != ui->part && i != VC_SETTINGS && i != VC_BAR)
@@ -1403,9 +1416,9 @@ static void paint_log(const Ui *ui, const int *a) {
 	draw_within((Box){0, 0, 0, 0});
 }
 
-static void button(const Button *b, int check) {
+static void button(const Button *b, int check, int dark) {
 	static const uint32_t INKS[] = {INK, WHITE, WHITE, INK, WHITE, WHITE};
-	uint32_t ink = INKS[b->kind];
+	uint32_t ink = dark ? INK : INKS[b->kind];
 	const int r = b->at.h / 2;
 	int sign = b->key == K_CROSS ? I_CROSS : b->key == K_CIRCLE ? I_CIRCLE : b->key == K_SQUARE ? I_SQUARE : b->key == K_TRIANGLE ? I_TRIANGLE : -1;
 	int start = b->key == K_START, lead = sign >= 0 ? 30 : start ? 64 : 0;
@@ -1434,16 +1447,17 @@ static void button(const Button *b, int check) {
 static const Button *painting;
 static void paint_button(const Ui *ui, const int *a) {
 	(void)ui;
-	button(painting, a[6]);
+	button(painting, a[6] & 1, a[6] >> 1);
 }
 static void put_button(const Ui *ui, const Button *b) {
 	int check = b->key == K_CROSS && ui->mode == THEMED && in_use(ui, ui->card);
+	int dark = b->kind == CLEAR && ui->mode == EDIT && pale(shown_colour(ui, VC_SETTINGS));
 	int x = limit(b->at.x - 20, 0, SCREEN_W), y = limit(b->at.y - 14, 0, SCREEN_H), which = 0;
 	Box at = {x, y, limit(b->at.x + b->at.w + 20, 0, SCREEN_W) - x, limit(b->at.y + b->at.h + 26, 0, SCREEN_H) - y};
 	for (const char *s = b->label; *s; s++)
 		which = (which * 31 + *s) & 0xFFFFFF;
 	painting = b;
-	put(piece(ui, paint_button, at, (const int[ABOUT]){which + b->at.x + b->at.y * 1024, b->at.x, b->at.y, b->at.w, b->kind, (int)b->key, check}), 0, 0, 0xFFFFFFFF);
+	put(piece(ui, paint_button, at, (const int[ABOUT]){which + b->at.x + b->at.y * 1024, b->at.x, b->at.y, b->at.w, b->kind, (int)b->key, check | dark << 1}), 0, 0, 0xFFFFFFFF);
 }
 
 static int scene(const Ui *ui, int ms) {
@@ -1506,7 +1520,7 @@ static void in_front(const Ui *ui) {
 		alert(ui);
 		int n = buttons(ui, b);
 		for (int i = 0; i < n; i++)
-			button(&b[i], 0);
+			button(&b[i], 0, 0);
 	}
 	if (ui->above == BUSY) {
 		const Box a = {380, 236, 200, 64};

@@ -12,13 +12,13 @@ _Give your PS Vita's home screen new colors, from an app on the Vita itself!_
 # Vita Colors
 
 - Vita Colors is an app and a taiHEN plugin that recolor the home screen. No Sony system file is changed.
-- Pick one of ten themes, make your own, or press Shuffle for a surprise.
+- Pick one of eleven themes, make your own, or press Shuffle for a surprise.
 - Put your own picture beside User's Guide on the Settings page.
 - New parts are switched on one at a time. If one freezes the Vita, only that one is turned off.
 - **Remove Vita Colors** in the app's menu puts everything back.
 
 <div align="center">
-<img src="docs/collage.png" width="100%" alt="The nine pictures that come with the app, each on a different color">
+<img src="docs/collage.png" width="100%" alt="Ten of the themes, with the pictures that come with the app">
 </div>
 
 <div align="center">
