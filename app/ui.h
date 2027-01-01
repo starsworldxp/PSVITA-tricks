@@ -16,7 +16,7 @@
 #define PICTURES 1500
 #define RECENTS 6
 #define SHORTCUTS 24 /* how many favourites are in the short row */
-#define THEMES 8
+#define THEMES 10
 #define MINE 3 /* themes of their own that can be kept */
 #define SWATCHES 13
 #define CODE_VERSION 20 /* the largest: its dots are still big enough for a phone */
