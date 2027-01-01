@@ -1,25 +1,25 @@
 <div align="center">
-<img src="docs/icon.png" width="220" alt="Vita Colours icon">
+<img src="docs/icon.png" width="220" alt="Vita Colors icon">
 
-# Vita Colours
+# Vita Colors
 
-_Give your PS Vita's home screen new colours, from an app on the Vita itself!_
+_Give your PS Vita's home screen new colors, from an app on the Vita itself!_
 
 <b>Version:</b> <img src="docs/badge-version.png" height="22" alt="1.0"> | <b>Firmware:</b> <img src="docs/badge-tested.png" height="22" alt="tested on 3.65 with Ensō">
 
 </div>
 
-# Vita Colours
+# Vita Colors
 
-- Vita Colours is an app and a taiHEN plugin that recolour the home screen. No Sony system file is changed.
+- Vita Colors is an app and a taiHEN plugin that recolor the home screen. No Sony system file is changed.
 - Pick one of seven themes, make your own, or press Shuffle for a surprise.
 - Put your own picture beside User's Guide on the Settings page.
 - New parts are switched on one at a time. If one freezes the Vita, only that one is turned off.
-- **Remove Vita Colours** in the app's menu puts everything back.
+- **Remove Vita Colors** in the app's menu puts everything back.
 
 <div align="center">
 <img src="docs/themes.png" width="49%" alt="Choosing a theme">
-<img src="docs/customise.png" width="49%" alt="Choosing your own colours">
+<img src="docs/customise.png" width="49%" alt="Choosing your own colors">
 </div>
 
 > [!CAUTION]
@@ -32,16 +32,16 @@ _Give your PS Vita's home screen new colours, from an app on the Vita itself!_
 
 | Version | Download | Changes |
 | --- | --- | --- |
-| **1.0** | [<img src="docs/button-download.png" height="42" alt="Download .vpk">](https://github.com/starsworldxp/PSVITA-tricks/raw/main/download/VitaColours.vpk) | [<img src="docs/button-changes.png" height="42" alt="What's new">](CHANGELOG.md) |
+| **1.0** | [<img src="docs/button-download.png" height="42" alt="Download .vpk">](https://github.com/starsworldxp/VitaColors/raw/main/download/VitaColors.vpk) | [<img src="docs/button-changes.png" height="42" alt="What's new">](CHANGELOG.md) |
 
-1. Download `VitaColours.vpk` and copy it to your Vita.
+1. Download `VitaColors.vpk` and copy it to your Vita.
 2. Open it in VitaShell to install it. Say yes when it asks about extended permissions.
-3. Open **Vita Colours**. Swipe to a theme and press **X**, or press **Square** to customise it first.
+3. Open **Vita Colors**. Swipe to a theme and press **X**, or press **Square** to customise it first.
 4. Turn the Vita fully off, then on. Start your hack again if it doesn't start by itself.
-5. Leave the Vita on the home screen for two minutes while the colours are switched on one by one.
+5. Leave the Vita on the home screen for two minutes while the colors are switched on one by one.
 6. For the Settings page, tap **Settings** on the home screen and leave its page open for 20 seconds, once.
 
-From then on your colours come back whenever your hack is running. If you change them later, most show within a minute,
+From then on your colors come back whenever your hack is running. If you change them later, most show within a minute,
 without a restart.
 
 **To update**, install the new VPK over the old one and open it. It tells you if you need to do anything else.
@@ -90,18 +90,18 @@ Press **△** in Customise for a random matching look.
 
 ## Remove it
 
-- In the app, press **Start** for the menu and choose **Remove Vita Colours**. Then restart the Vita.
+- In the app, press **Start** for the menu and choose **Remove Vita Colors**. Then restart the Vita.
 - This also deletes the themes you kept. Your photos and other plugins stay.
 - Do this **before** you delete the app, as deleting the app alone leaves the plugin on.
 
 ## If the Vita freezes
 
 1. Hold the power button for 30 seconds, then turn the Vita on.
-2. Start your hack again if you need to, and open Vita Colours. It tells you which part it turned off.
+2. Start your hack again if you need to, and open Vita Colors. It tells you which part it turned off.
 
 **Can't get that far?** Start the Vita without plugins. With Ensō, hold **L** while it starts. With h-encore², hold **R** while
 opening it to get its menu, then hold **L** while choosing **Exit** until the home screen is back. Then choose **Remove Vita
-Colours** in the app's menu.
+Colors** in the app's menu.
 
 **To remove it by hand**, use VitaShell to delete every line with `vitacolours.suprx` from the `config.txt` in `ur0:tai` (or
 `ux0:tai`, if you have one there). Then delete `ur0:tai/vitacolours.suprx` and restart.
@@ -109,7 +109,7 @@ Colours** in the app's menu.
 ## Report a problem or suggest something
 
 Feedback decides what goes into the next version: bugs, ideas, or just that it works on your model and firmware.
-[Open an issue](https://github.com/starsworldxp/PSVITA-tricks/issues) with:
+[Open an issue](https://github.com/starsworldxp/VitaColors/issues) with:
 
 - your Vita model and firmware, and what you did just before
 - a sharp photo of the square code in the app, under **Start**, then **Help**. It holds the log and the names of your home
@@ -119,7 +119,8 @@ The full log is in `ux0:data/VitaColours/log.txt`.
 
 ## What it changes on your Vita
 
-- Colours are applied in memory, and recoloured pictures are copies.
+- Colors are applied in memory, and recolored pictures are copies.
+- The app was called Vita Colours at first, and its files still have that spelling.
 - It adds the plugin `ur0:tai/vitacolours.suprx`, and its lines in taiHEN's `config.txt` under `*NPXS10015`, `*NPXS10016`
   and `*main`.
 - It keeps its files in `ur0:data/vitacolours` and `ux0:data/VitaColours`. `config_backup.txt` in the first is your
@@ -166,7 +167,7 @@ Entertainment.
 - [libvita2d](https://github.com/xerpi/libvita2d): MIT license
 - [stb](https://github.com/nothings/stb): MIT license
 - [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator): MIT license
-- [Inter](https://rsms.me/inter), the letters: SIL Open Font License
+- [Inter](https://rsms.me/inter), the letters in the app, and [Michroma](https://github.com/googlefonts/Michroma-font), in the art: SIL Open Font License
 - [vshPatch](https://github.com/KuromeSan/vshPatch), the starting idea
 - [ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE), [Engram](https://github.com/chazzarchibald-ops/engram-vita),
   [psp2](https://github.com/shoui520/psp2), [VitaForge](https://github.com/josephinoo/vitaForge) and

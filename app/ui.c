@@ -152,7 +152,7 @@ static Look card_look(const Ui *ui, int card) {
 static int card_choice(const Ui *ui, int card) { return card < ui->mines ? ui->mine[card].choice : ui->saved.choice; }
 static const char *card_name(const Ui *ui, int card) {
 	static const char *const MY[MINE] = {"My theme 1", "My theme 2", "My theme 3"};
-	return card < ui->mines ? MY[card] : card < before(ui) ? "Your colours" : THEME[card - before(ui)].name;
+	return card < ui->mines ? MY[card] : card < before(ui) ? "Your colors" : THEME[card - before(ui)].name;
 }
 static int saved_card(const Ui *ui) {
 	int t = saved_theme(ui), k = t < 0 ? -1 : kept_like(ui, &ui->saved.look, ui->saved.choice);
@@ -284,7 +284,7 @@ static Box slider_box(const Ui *ui, int i) {
 
 static int menu_y(int i) { return 353 + i * 52; }
 static const Box MENU_BOX = {614, 342, 322, 178};
-static const char *const MENU_ITEMS[3] = {"Help", "Original colours", "Remove Vita Colours"};
+static const char *const MENU_ITEMS[3] = {"Help", "Original colors", "Remove Vita Colors"};
 
 #define ALERT_W 440
 #define ALERT_IN (ALERT_W - 56)
@@ -1224,7 +1224,7 @@ static void paint_title(const Ui *ui, const int *a) {
 }
 static void paint_same(const Ui *ui, const int *a) {
 	(void)ui, (void)a;
-	middle(BODY, 481, GREY, "The original colour");
+	middle(BODY, 481, GREY, "The original color");
 }
 
 static void rainbow(Box b) {

@@ -1,6 +1,6 @@
-# Work by others in Vita Colours
+# Work by others in Vita Colors
 
-Vita Colours itself is under the MIT licence in LICENSE. These parts have their own:
+Vita Colors itself is under the MIT licence in LICENSE. These parts have their own:
 
 ## stb_image, stb_image_write (third_party/)
 
@@ -47,6 +47,14 @@ liability, whether in an action of contract, tort or otherwise, arising from,
 out of or in connection with the Software or the use or other dealings in the
 Software.
 ```
+
+## Michroma (the name in app/art/bg.svg)
+
+https://github.com/googlefonts/Michroma-font
+
+Copyright 2011 The Michroma Project Authors (https://github.com/googlefonts/Michroma-font)
+
+Under the SIL Open Font License, Version 1.1: the same licence as Inter's, in full below.
 
 ## Inter (app/font.h is made from it)
 

@@ -843,7 +843,7 @@ static void report(void) {
 	list_times(times, sizeof(times));
 	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " APP_VERSION "/" VC_VERSION " %s boot %c plugin %s pic %s\n%s\n%s%.150s\n", states, boot ? boot : '-',
 	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", saved_picture(), times, crash, plugins);
-	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " APP_VERSION " with plugin " VC_VERSION ", parts %s, start %c\n%s\n%s%s%s", states, boot ? boot : '-', times, crash, plugins, notes);
+	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colors " APP_VERSION " with plugin " VC_VERSION ", parts %s, start %c\n%s\n%s%s%s", states, boot ? boot : '-', times, crash, plugins, notes);
 	for (int i = 0; i < 3; i++) {
 		int len = 0;
 		char *t = read_all(LOGS[i], &len);

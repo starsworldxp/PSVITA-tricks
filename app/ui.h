@@ -8,7 +8,7 @@
 #include "words.h"
 
 #define APP_VERSION "1.0"
-#define HELP_AT "github.com/starsworldxp/\nPSVITA-tricks/issues" /* too long for one line */
+#define HELP_AT "github.com/starsworldxp/\nVitaColors/issues" /* too long for one line */
 
 #define SCREEN_W 960
 #define SCREEN_H 544

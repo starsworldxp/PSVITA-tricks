@@ -3,7 +3,7 @@ if(NOT DEFINED ENV{VITASDK})
   message(FATAL_ERROR "Set VITASDK to the VitaSDK folder")
 endif()
 set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
-project(VitaColours C)
+project(VitaColors C)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 add_compile_options(-O2 -Wall -Wextra -std=gnu11 -fno-strict-aliasing)
 
@@ -29,9 +29,9 @@ target_link_libraries(vitacolours taihen_stub SceLibKernel_stub_weak SceIofilemg
   SceKernelThreadMgr_stub_weak gcc)
 vita_create_self(vitacolours.suprx vitacolours CONFIG ${CMAKE_SOURCE_DIR}/plugin/vitacolours.yml UNSAFE)
 
-vita_create_vpk(VitaColours.vpk VCOL00001 eboot.bin
+vita_create_vpk(VitaColors.vpk VCOL00001 eboot.bin
   VERSION 01.00
-  NAME "Vita Colours"
+  NAME "Vita Colors"
   FILE ${CMAKE_BINARY_DIR}/vitacolours.suprx vitacolours.suprx
   FILE app/art/kitty.png kitty.png
   FILE LICENSE LICENSE.txt
@@ -40,4 +40,4 @@ vita_create_vpk(VitaColours.vpk VCOL00001 eboot.bin
   FILE app/sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
   FILE app/sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE app/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
-add_dependencies(VitaColours.vpk-vpk vitacolours.suprx-self)
+add_dependencies(VitaColors.vpk-vpk vitacolours.suprx-self)
