@@ -1,88 +1,107 @@
+<div align="center">
+<img src="docs/icon.png" width="220" alt="Vita Colours icon">
+
 # Vita Colours
 
-![Vita Colours](app/sce_sys/livearea/contents/bg.png)
+_Give your PS Vita's home screen new colours, from an app on the Vita itself!_
 
-Give your hacked PS Vita's home screen new colours, from an app on the Vita itself.
+<b>Version:</b> <img src="docs/badge-version.png" height="22" alt="1.0"> | <b>Firmware:</b> <img src="docs/badge-tested.png" height="22" alt="tested on 3.65 with Ensō">
 
-> **First public release, and still a work in progress.** It was made entirely with AI and has been tested on one PS Vita.
-> It runs inside the home screen, so please read [Before you install](#before-you-install). You use it at your own risk.
+</div>
 
-**[Download VitaColours.vpk](https://github.com/starsworldxp/PSVITA-tricks/raw/main/download/VitaColours.vpk)** (version 1.0)
+# Vita Colours
 
-![Choosing a theme](docs/themes.png)
+- Vita Colours is an app and a taiHEN plugin that recolour the home screen. No Sony system file is changed.
+- Pick one of seven themes, make your own, or press Shuffle for a surprise.
+- Put your own picture beside User's Guide on the Settings page.
+- New parts are switched on one at a time. If one freezes the Vita, only that one is turned off.
+- **Remove Vita Colours** in the app's menu puts everything back.
 
-Pick a ready-made theme, or press **Customise** and change any part on its own:
+<div align="center">
+<img src="docs/themes.png" width="49%" alt="Choosing a theme">
+<img src="docs/customise.png" width="49%" alt="Choosing your own colours">
+</div>
 
-![Changing the top bar](docs/customise.png)
+> [!CAUTION]
+> This is the first public release and still a work in progress. It was made entirely with AI and has been tested on **one** PS
+> Vita. It runs inside the home screen, so a fault in it, or a clash with another home screen plugin, can freeze the home
+> screen. It comes with no warranty, and you use it at your own risk. Before you install, read
+> [If the Vita freezes](#if-the-vita-freezes).
+
+# Installation
+
+| Version | Download | Changes |
+| --- | --- | --- |
+| **1.0** | [<img src="docs/button-download.png" height="42" alt="Download .vpk">](https://github.com/starsworldxp/PSVITA-tricks/raw/main/download/VitaColours.vpk) | [<img src="docs/button-changes.png" height="42" alt="What's new">](CHANGELOG.md) |
+
+1. Download `VitaColours.vpk` and copy it to your Vita.
+2. Open it in VitaShell to install it. Say yes when it asks about extended permissions.
+3. Open **Vita Colours**. Swipe to a theme and press **X**, or press **Square** to customise it first.
+4. Turn the Vita fully off, then on. Start your hack again if it doesn't start by itself.
+5. Leave the Vita on the home screen for two minutes while the colours are switched on one by one.
+6. For the Settings page, tap **Settings** on the home screen and leave its page open for 20 seconds, once.
+
+From then on your colours come back whenever your hack is running. If you change them later, most show within a minute,
+without a restart.
+
+**To update**, install the new VPK over the old one and open it. It tells you if you need to do anything else.
+
+## Requirements
+
+- A hacked PS Vita with HENkaku
+  - Tested on firmware 3.65 with Ensō. Other firmware and h-encore may work, but are untested
+- [VitaShell](https://github.com/TheOfficialFloW/VitaShell)
+- **Enable Unsafe Homebrew** turned on in HENkaku Settings. The app needs it to install its plugin
+- A backup of your saves and your `config.txt` (in `ur0:tai`, or `ux0:tai` if you have one there)
+
+# Features & Guides
+
+Everything works by touch or with the buttons.
+
+## Change one part at a time
+
+Press **Customise** on any theme:
 
 | Part | What it changes |
 | --- | --- |
 | **Page** | The Settings app and its page on the home screen |
 | **Clock** | The time, battery percentage, Wi-Fi and Bluetooth |
-| **Top bar** | The strip behind the clock. Dark colours suit a dark theme, light ones a light theme |
+| **Top bar** | The strip behind the clock |
 | **Battery** | The filling of the battery icon |
-| **Picture** | The picture next to User's Guide on the Settings page. Use your own, or Plum the kitten |
+| **Picture** | The picture beside User's Guide. Use your own, or Plum the kitten |
 
-Press **△ Shuffle** in Customise for a random matching look.
+## Shuffle
 
-Press **Start** (Keep) in Customise to save a look and its picture as a theme of your own, up to three. They come first in
-the row of themes, and **△** removes one.
+Press **△** in Customise for a random matching look.
 
-![A theme of your own](docs/my-theme.png)
+## Keep your own themes
 
-Everything works by touch or with the buttons.
+- Press **Start** (Keep) in Customise to save a look and its picture. You can keep up to three.
+- They come first in the row of themes. Press **△** on one to remove it.
 
-## Before you install
-
-- **At your own risk.** It comes with no warranty, and nobody involved is liable for problems or lost data. See
-  [Licence](#licence).
-- **Tested on one PS Vita, on firmware 3.65 with Ensō.** Other firmware and h-encore may work, but are untested.
-- It is a plugin for the home screen, so a fault in it, or a clash with another home screen plugin, can freeze the home
-  screen. Know how to start without plugins first: hold **L** while the Vita starts. See
-  [If the Vita freezes](#if-the-vita-freezes).
-- Back up your saves and your `config.txt` (in `ur0:tai`, or `ux0:tai` if you have one there).
-- You need a hacked Vita with HENkaku or h-encore, and [VitaShell](https://github.com/TheOfficialFloW/VitaShell).
-- In **HENkaku Settings**, turn on **Enable Unsafe Homebrew**. The app needs it to install its plugin.
-
-## Install
-
-1. Download [`VitaColours.vpk`](https://github.com/starsworldxp/PSVITA-tricks/raw/main/download/VitaColours.vpk) and copy it to your Vita.
-2. Open it in VitaShell to install it. Say yes when it asks about extended permissions.
-3. Open **Vita Colours**. Swipe to a theme and press **X**, or press **Square** to customise it first.
-4. Turn the Vita fully off, then on. Start your hack again if it doesn't start by itself.
-5. Leave the Vita on the home screen for two minutes. New colours are switched on one at a time, so that if one causes
-   trouble, only that one is turned off.
-6. For the Settings page, tap **Settings** on the home screen and leave its page open for 20 seconds, once.
-
-That's it. From then on your colours come back whenever your hack is running. If you change them later, most show within a
-minute, without a restart.
-
-**To update**, install the new VPK over the old one and open it. It tells you if you need to do anything else.
+<div align="center"><img src="docs/my-theme.png" width="60%" alt="A theme of your own"></div>
 
 ## Use your own picture
 
-1. Put a PNG or JPEG in `ux0:picture`, or save one in the Vita's browser.
-2. In the app, press **Customise**, tap the picture, then **See all**. The newest pictures come first; press △ to flip the order.
-3. Press □ on a picture to make it a favourite. Favourites and the last ones you used are then right there, without **See all**.
-4. Press **Done**.
-
-It can be up to 4096 pixels wide and high. The app keeps a copy of a picture you save, so you can move or delete the photo.
+- Put a PNG or JPEG in `ux0:picture`, or save one in the Vita's browser. It can be up to 4096 pixels wide and high.
+- In the app, press **Customise**, tap the picture, then **See all**. The newest come first; **△** flips the order.
+- **□** makes a picture a favourite. Favourites and the last ones you used are then right there, without **See all**.
+- The app keeps a copy of a picture you save, so you can move or delete the photo.
 
 ## Remove it
 
-In the app, press **Start** for the menu and choose **Remove Vita Colours**. Restart the Vita. After that you can delete the app.
-This also deletes the themes you kept. Your photos stay.
-
-Do this before you delete the app, as deleting the app alone leaves the plugin on.
+- In the app, press **Start** for the menu and choose **Remove Vita Colours**. Then restart the Vita.
+- This also deletes the themes you kept. Your photos and other plugins stay.
+- Do this **before** you delete the app, as deleting the app alone leaves the plugin on.
 
 ## If the Vita freezes
 
 1. Hold the power button for 30 seconds, then turn the Vita on.
-2. Start your hack again and open Vita Colours. It tells you which part it turned off. The rest still works.
+2. Start your hack again if you need to, and open Vita Colours. It tells you which part it turned off.
 
-**Can't get that far?** Start the Vita without plugins. Usually that means holding **L** while it starts. With
-h-encore², hold **R** while opening it to get its menu, then hold **L** while choosing **Exit** until the home screen is
-back. Then choose **Remove Vita Colours** in the app's menu.
+**Can't get that far?** Start the Vita without plugins. With Ensō, hold **L** while it starts. With h-encore², hold **R** while
+opening it to get its menu, then hold **L** while choosing **Exit** until the home screen is back. Then choose **Remove Vita
+Colours** in the app's menu.
 
 **To remove it by hand**, use VitaShell to delete every line with `vitacolours.suprx` from the `config.txt` in `ur0:tai` (or
 `ux0:tai`, if you have one there). Then delete `ur0:tai/vitacolours.suprx` and restart.
@@ -90,25 +109,34 @@ back. Then choose **Remove Vita Colours** in the app's menu.
 ## Report a problem or suggest something
 
 Feedback decides what goes into the next version: bugs, ideas, or just that it works on your model and firmware.
+[Open an issue](https://github.com/starsworldxp/PSVITA-tricks/issues) with:
 
-In the app, press **Start** for the menu, choose **Help** and take one sharp photo of the square code. It holds the log and the names of your home screen
-plugins. [Open an issue](https://github.com/starsworldxp/PSVITA-tricks/issues) with the photo, your Vita model and
-firmware, and what you did just before.
+- your Vita model and firmware, and what you did just before
+- a sharp photo of the square code in the app, under **Start**, then **Help**. It holds the log and the names of your home
+  screen plugins
 
 The full log is in `ux0:data/VitaColours/log.txt`.
 
 ## What it changes on your Vita
 
-- No Sony system file is changed. Colours are applied in memory, and recoloured pictures are copies.
+- Colours are applied in memory, and recoloured pictures are copies.
 - It adds the plugin `ur0:tai/vitacolours.suprx`, and its lines in taiHEN's `config.txt` under `*NPXS10015`, `*NPXS10016`
   and `*main`.
-- It keeps its files in `ur0:data/vitacolours`. That folder also has `config_backup.txt`, your `config.txt` from before the
-  app first changed it.
+- It keeps its files in `ur0:data/vitacolours` and `ux0:data/VitaColours`. `config_backup.txt` in the first is your
+  `config.txt` from before the app first changed it.
 - It doesn't use the internet.
 
-Removing it takes out the plugin, its lines and your choices. It leaves the backup and the logs.
+Removing it takes out the plugin, its lines and your choices. It leaves that backup and the logs.
 
-## For developers
+# Building
+
+Install [VitaSDK](https://vitasdk.org) with taiHEN, set `VITASDK`, and run:
+
+```
+cmake -S . -B build && cmake --build build
+```
+
+[`build.yml`](.github/workflows/build.yml) has the exact versions and how to run the tests.
 
 | Where | What |
 | --- | --- |
@@ -119,34 +147,28 @@ Removing it takes out the plugin, its lines and your choices. It leaves the back
 | `app/art/` | The bubble and LiveArea art. `tools/make_art.py` makes the Vita's files from it |
 | `tests/` | Tests that run on a computer, including one of the plugin against a pretend home screen |
 
-To build, install [VitaSDK](https://vitasdk.org) with taiHEN, set `VITASDK`, and run:
-
-```
-cmake -S . -B build && cmake --build build
-```
-
-[`build.yml`](.github/workflows/build.yml) has the exact versions and how to run the tests.
-
 **One rule if you change the plugin:** only hook imports of the app's own module (SceShell or SceSettings), never of ScePaf
 or another shared library. All apps share one copy of those, so a hook there sends other apps to code they don't have.
 `plugin/paf.h` has the details.
 
-## Licence
+## License
 
-[MIT](LICENSE): use it, change it and share it, and keep the notice. The parts made by others have their own licences, in
-[THIRD_PARTY.md](THIRD_PARTY.md).
+[MIT License](LICENSE). The software is provided as is, without warranty of any kind, and its authors are not liable for any
+damage from using it. Parts made by others have their own licences, in [THIRD_PARTY.md](THIRD_PARTY.md).
 
-The software is provided as is, without warranty of any kind, and its authors are not liable for any damage from using it.
+This is an unofficial project, not made or approved by Sony. PlayStation and PS Vita are trademarks of Sony Interactive
+Entertainment.
 
-The code, art and text were made with Claude, an AI, and tested on a real Vita by the owner of this repository. This is an
-unofficial project, not made or approved by Sony. PlayStation and PS Vita are trademarks of Sony Interactive Entertainment.
+## Credits
 
-## Thanks
-
-[vshPatch](https://github.com/KuromeSan/vshPatch) was the starting idea. It isn't used: this doesn't replace system files.
-How Sony's interface works comes from [ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE),
-[Engram](https://github.com/chazzarchibald-ops/engram-vita), [psp2](https://github.com/shoui520/psp2),
-[VitaForge](https://github.com/josephinoo/vitaForge) and
-[Start Screen Plus](https://github.com/rodingley/startscreenplus_vita); no code was copied from them. Built with
-[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [Inter](https://rsms.me/inter). Pictures are
-read and written with [stb](https://github.com/nothings/stb). The square code is made with [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator).
+- Code, art and text made with [Claude](https://claude.com), an AI, and tested on a real Vita by starsworldxp
+- [VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN), which it is built with
+- [libvita2d](https://github.com/xerpi/libvita2d): MIT license
+- [stb](https://github.com/nothings/stb): MIT license
+- [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator): MIT license
+- [Inter](https://rsms.me/inter), the letters: SIL Open Font License
+- [vshPatch](https://github.com/KuromeSan/vshPatch), the starting idea
+- [ScePaf-RE](https://github.com/GrapheneCt/ScePaf-RE), [Engram](https://github.com/chazzarchibald-ops/engram-vita),
+  [psp2](https://github.com/shoui520/psp2), [VitaForge](https://github.com/josephinoo/vitaForge) and
+  [Start Screen Plus](https://github.com/rodingley/startscreenplus_vita), for how Sony's interface works. No code was copied
+  from them
