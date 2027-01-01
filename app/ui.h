@@ -5,6 +5,10 @@
 #include <stdint.h>
 
 #include "../shared.h"
+#include "words.h"
+
+#define APP_VERSION "0.9"
+#define HELP_AT "github.com/starsworldxp/\nPSVITA-tricks/issues" /* too long for one line */
 
 #define SCREEN_W 960
 #define SCREEN_H 544
@@ -36,13 +40,14 @@ typedef struct {
 	uint32_t colour[VC_PARTS]; /* 0xRRGGBB */
 	int choice;                /* the guide's picture */
 	int bad;                   /* that file can't be used */
+	struct { int on[VC_PARTS], choice; uint32_t colour[VC_PARTS]; } saved;
 	char file[PICTURES][160];
 	int files;
 	unsigned char thumb[THUMB * THUMB * 4];
 	char asked[120];           /* ASK: which parts */
 	int installed;
-	int good;                  /* whether the message is good news */
-	char message[300];
+	Mood mood;                 /* of the message */
+	char message[400];
 	char report[56 * 1024];
 	int scroll;
 	int reading;               /* REPORT: the words themselves, not the code */
@@ -51,6 +56,10 @@ typedef struct {
 } Ui;
 
 void ui_init(Ui *ui);
+void ui_saved(Ui *ui);         /* what is chosen now is what is saved */
+int ui_changed(const Ui *ui);  /* since then */
+int ui_lines(const char *message); /* how many the message panel needs; it has room for four */
+int ui_buttons_end(const Ui *ui); /* where the row of buttons ends, at most 928 */
 void ui_code(Ui *ui, const char *text); /* text of up to CODE_TEXT letters */
 Action ui_key(Ui *ui, Key k);
 Action ui_touch(Ui *ui, int x, int y);

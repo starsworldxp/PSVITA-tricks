@@ -3,6 +3,8 @@
 #define VC_SHARED_H
 #include <stdint.h>
 
+/* The plugin's. The app has its own, so that an update of the app alone leaves the plugin
+ * the same to the byte, and nobody has to restart for it. */
 #define VC_VERSION "0.8"
 #define VC_DIR "ur0:data/vitacolours"
 #define VC_CONFIG VC_DIR "/settings.cfg"
@@ -20,11 +22,6 @@
 enum { HP_ICONS, HP_BAR, HP_BATTERY, HP_COPY, HP_PAGE, HP_COUNT };
 static const char *const VC_HOME_FILES[HP_COUNT] = {
 	VC_DIR "/try_icons", VC_DIR "/try_bar", VC_DIR "/try_battery", VC_DIR "/try_copy", VC_DIR "/try_page"};
-/* Names used by 0.6 and by 0.4 and 0.5. They change with a new plugin, so that the older
- * one, which runs on until the restart, doesn't start on parts meant for the new one. */
-#define VC_OLD_FILES { \
-	{VC_DIR "/part_icons", VC_DIR "/part_bar", VC_DIR "/part_battery", VC_DIR "/part_copy", VC_DIR "/part_page"}, \
-	{VC_DIR "/state_icons", VC_DIR "/state_bar", VC_DIR "/state_battery", VC_DIR "/state_copy", VC_DIR "/state_page"}}
 #define VC_TRY 'T'    /* the app: try it once */
 #define VC_OFF '0'    /* being tried: written before it starts, so still there after a freeze */
 #define VC_FROZE 'F'  /* was still OFF at the next start: stays off */
@@ -33,10 +30,6 @@ static const char *const VC_HOME_FILES[HP_COUNT] = {
 #define VC_KEEP 'K'   /* start it each time */
 #define VC_BOOT VC_DIR "/state_boot" /* starts in a row that didn't last, as a digit */
 #define VC_BOOT_LIMIT 2
-#define VC_OLD_STATE VC_DIR "/home_state" /* version 0.3's, for the clock */
-/* The corner icon was a part until 0.4. It froze the home screen twice, soon after getting its picture. */
-#define VC_OLD_CORNER VC_DIR "/state_corner"
-#define VC_OLD_CORNER_PICTURE VC_DIR "/corner.raw"
 #define VC_LOG VC_DIR "/log.txt"
 #define VC_LOG_HOME VC_DIR "/log_home.txt"
 #define VC_LOG_BEFORE VC_DIR "/log_home_before.txt" /* the start before this one */

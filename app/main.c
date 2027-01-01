@@ -30,15 +30,15 @@ int taiReloadConfig(void); /* in the library, but not in its header */
 #define OWN_DIR "ux0:data/VitaColours" /* where someone can put pictures of their own; the report goes there too */
 #define REPORT_COPY OWN_DIR "/log.txt" /* in a folder, as VitaShell lists those before files */
 #define REPORT_SPARE VC_DIR "/report.txt"
-#define REPORT_OLD "ux0:data/VitaColours_report.txt" /* until 0.5 */
 
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; /* a big photo, opened, takes 64 and as much again while opening */
 
 static Ui ui;
 
-static void say(int good, const char *s) {
-	ui.good = good;
-	snprintf(ui.message, sizeof(ui.message), "%s", s);
+/* %s in the words is names. */
+static void say(const Words *w, const char *names) {
+	ui.mood = w->mood;
+	snprintf(ui.message, sizeof(ui.message), w->text, names);
 }
 
 /* ---- files ---- */
@@ -89,7 +89,7 @@ static int write_all(const char *path, const char *b, int len) {
 	if (sceIoClose(fd) < 0 || put != len)
 		return 0;
 	int back_len = 0;
-	char *back = read_all(path, &back_len);
+	char *back = read_upto(path, &back_len, len + 1);
 	int ok = back && back_len == len && !memcmp(back, b, (size_t)len);
 	free(back);
 	return ok;
@@ -373,28 +373,8 @@ static int set_state(const char *path, char c) {
 	return !exists(path);
 }
 
-/* Before a save an older version's files may be the only ones. */
-static const char *const OLD_FILES[2][HP_COUNT] = VC_OLD_FILES;
-static char part_state(int p) {
-	char c = get_state(VC_HOME_FILES[p]);
-	c = c ? c : get_state(OLD_FILES[0][p]);
-	return c ? c : get_state(OLD_FILES[1][p]);
-}
-
-/* Takes away what older versions left. 1 if all of it is gone. */
-static int remove_old(void) {
-	static const char *const FILES[] = {VC_OLD_STATE, VC_OLD_CORNER, VC_OLD_CORNER_PICTURE,
-	                                    VC_DIR "/guard_home", VC_DIR "/guard_page"};
-	int left = 0;
-	for (unsigned i = 0; i < sizeof(FILES) / sizeof(FILES[0]); i++)
-		left |= !set_state(FILES[i], 0);
-	for (int p = 0; p < HP_COUNT; p++)
-		left |= !set_state(OLD_FILES[0][p], 0) | !set_state(OLD_FILES[1][p], 0);
-	return !left;
-}
-
 /* What to show for a part; copying is nobody's business. */
-static const char *const HOME_NAMES[HP_COUNT] = {"Clock & icons", "Top bar", "Battery", NULL, "Settings' page"};
+static const char *const HOME_NAMES[HP_COUNT] = {"Clock & icons", "Top bar", "Battery", NULL, "Settings page"};
 
 static int part_wanted(int p) {
 	return p == HP_ICONS ? ui.on[VC_ICONS] : p == HP_BAR ? ui.on[VC_BAR] : p == HP_BATTERY ? ui.on[VC_BATTERY] : page_wanted();
@@ -418,9 +398,7 @@ static int list_parts(char *to, size_t size, const char *states) {
 static int set_parts(int retry) {
 	int copied = exists(VC_SONY_DONE), ok = 1;
 	for (int p = 0; p < HP_COUNT; p++) {
-		char c = part_state(p), next = VC_TRY;
-		if (p == HP_ICONS && !c && (c = get_state(VC_OLD_STATE)) != VC_KEEP)
-			c = 0;
+		char c = get_state(VC_HOME_FILES[p]), next = VC_TRY;
 		if (!part_wanted(p) || (p == HP_PAGE && !copied)) /* off and on again is no reason to try once more */
 			next = c == VC_FROZE && !retry ? c : 0;
 		else if (c == VC_KEEP || c == VC_WORKED || ((c == VC_FROZE || c == VC_OFF) && !retry)) /* OFF: being tried right now */
@@ -429,16 +407,11 @@ static int set_parts(int retry) {
 			next = copied ? VC_KEEP : next == VC_KEEP ? VC_TRY : next;
 		ok &= set_state(VC_HOME_FILES[p], next);
 	}
-	if (ok)
-		remove_old();
 	sceIoRemove(VC_BOOT);
 	return ok;
 }
 
 /* ---- the buttons ---- */
-
-#define OPEN_PAGE "Now Settings' page: go to the home screen. If that page is open there, peel it away. Tap the Settings bubble, " \
-                  "leave its page open for 20 seconds, then come back here."
 
 static int write_choices(void) {
 	char b[700] = "";
@@ -455,9 +428,13 @@ static int write_choices(void) {
 
 static void save(void) {
 	int len = 0;
+	int home = ui.on[VC_ICONS] || ui.on[VC_BAR] || ui.on[VC_BATTERY] || page_wanted();
 	if (ui.bad) {
-		say(0, "The guide icon picture you chose can't be used: it is damaged, or more than 4096 pixels wide or high. Pick another one first. "
-		       "Nothing was changed.");
+		say(&BAD_PICTURE, "");
+		return;
+	}
+	if (!home && !ui.installed) {
+		say(&NOTHING_PICKED, "");
 		return;
 	}
 	sceIoMkdir("ur0:data", 0777);
@@ -468,7 +445,7 @@ static void save(void) {
 	int ok = same || (ours && write_all(VC_PLUGIN, ours, len));
 	free(ours);
 	if (!ok) {
-		say(0, "Couldn't copy the plugin. Check there is free space, and that \"Enable Unsafe Homebrew\" is on in HENkaku Settings.");
+		say(&NO_PLUGIN, "");
 		return;
 	}
 	int bar = make_battery(), page = 1;
@@ -478,41 +455,40 @@ static void save(void) {
 		page = make_page();
 	/* settings.cfg last: that is what the plugin watches. */
 	if (!set_parts(!same) || !write_choices()) {
-		say(0, "Couldn't save your choices. Check there is free space.");
+		say(&NO_SPACE, "");
 		return;
 	}
 	sceIoRemove(VC_GUARD); /* a fresh try */
-	int home = ui.on[VC_ICONS] || ui.on[VC_BAR] || ui.on[VC_BATTERY] || page_wanted();
 	int rc = change_config(home ? taiconfig_add : taiconfig_settings);
 	if (rc < 0) {
-		say(0, "Couldn't change the plugin list, so it was left as it was.");
+		say(&NO_LIST, "");
 		return;
 	}
 	ui.installed = 1;
+	ui_saved(&ui);
 	/* Every time: the list may have been changed but not read again last time. */
 	int reloaded = taiReloadConfig() >= 0;
 	if (!page || !bar)
-		say(0, "Saved, but not every picture could be made. Press START and send Claude a photo of the log. The rest works.");
+		say(&SOME_PICTURES, "");
+	else if (!home)
+		say(&SAVED_ORIGINAL, "");
 	else if (!same || rc > 0 || !reloaded)
-		say(1, "Saved. Now turn the Vita fully off, turn it on and run your hack. New parts are tried one after the other: wait two minutes "
-		       "on the home screen, then open this app. If it freezes, hold power for 30 seconds and run the hack again: that part is off then.");
+		say(&SAVED_RESTART, "");
 	else if (get_state(VC_HOME_FILES[HP_PAGE]) == VC_TRY)
-		say(1, "Saved. " OPEN_PAGE);
+		say(&SAVED_PAGE, "");
 	else
-		say(1, "Saved. The top bar changes in a few seconds, and new parts are tried within a minute: stay on the home screen. For Settings, close it and its page (peel it away) "
-		       "and open it again. If something stays the same, restart the Vita and run your hack.");
+		say(&SAVED_LIVE, "");
 }
 
 static void restore(void) {
 	/* The list first: a plugin that is listed but gone would be worse. */
 	if (change_config(taiconfig_remove) < 0) {
-		say(0, "Couldn't change the plugin list. Restart the Vita: your colours stay off until you run the hack again.");
+		say(&NOT_REMOVED, "");
 		return;
 	}
 	int left = 0;
 	for (int p = 0; p < HP_COUNT; p++)
 		left |= !set_state(VC_HOME_FILES[p], 0);
-	left |= !remove_old();
 	/* Folders of the app's own: only copies in them. */
 	empty_folder(VC_LIVE);
 	sceIoRmdir(VC_LIVE);
@@ -528,10 +504,8 @@ static void restore(void) {
 	ui.choice = CHOICE_SONY;
 	ui.installed = plugin_on();
 	taiReloadConfig();
-	if (left)
-		say(0, "The plugin is off the list, but a file couldn't be deleted. That is harmless. Restart the Vita to finish.");
-	else
-		say(1, "Everything is back to normal. Restart the Vita to finish. You can then delete this app.");
+	ui_saved(&ui);
+	say(left ? &PART_LEFT : &REMOVED, "");
 }
 
 /* The newest crash file the Vita itself has left, if any: that says most about a crash. */
@@ -605,14 +579,14 @@ static void report(void) {
 	static char brief[CODE_TEXT + 1];
 	char states[HP_COUNT + 1] = "", boot = get_state(VC_BOOT), crash[180], plugins[220];
 	for (int p = 0; p < HP_COUNT; p++) {
-		char c = part_state(p);
+		char c = get_state(VC_HOME_FILES[p]);
 		states[p] = c ? c : '-';
 	}
 	find_crash(crash, sizeof(crash));
 	list_plugins(plugins, sizeof(plugins));
-	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " VC_VERSION " %s boot %c plugin %s\n%s%.150s\n", states, boot ? boot : '-',
+	size_t short_at = (size_t)snprintf(brief, sizeof(brief), "VC " APP_VERSION "/" VC_VERSION " %s boot %c plugin %s\n%s%.150s\n", states, boot ? boot : '-',
 	                                   plugin_same() ? "same" : ui.installed ? "OLD" : "off", crash, plugins);
-	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " VC_VERSION ", parts %s, start %c\n%s%s%s", states, boot ? boot : '-', crash, plugins, notes);
+	size_t at = (size_t)snprintf(ui.report, sizeof(ui.report), "Vita Colours " APP_VERSION " with plugin " VC_VERSION ", parts %s, start %c\n%s%s%s", states, boot ? boot : '-', crash, plugins, notes);
 	for (int i = 0; i < 3; i++) {
 		int len = 0;
 		char *t = read_all(LOGS[i], &len);
@@ -638,9 +612,7 @@ static void report(void) {
 	if (!ok)
 		ok = write_all(path = REPORT_SPARE, ui.report, (int)strlen(ui.report));
 	sceIoSync(ok && path[1] == 'r' ? "ur0:" : "ux0:", 0); /* before a crash can lose it */
-	if (ok)
-		sceIoRemove(REPORT_OLD);
-	snprintf(ui.saved_to, sizeof(ui.saved_to), "%s", ok ? path : "It couldn't be saved. Is the card full?");
+	snprintf(ui.saved_to, sizeof(ui.saved_to), "%s", ok ? path : "It couldn't be saved. Is the memory card full?");
 }
 
 /* The home screen has copied Sony's pictures since the last save: make ours and have them tried. */
@@ -662,7 +634,24 @@ static int running(void) {
 	return is;
 }
 
+static uint32_t *canvas; /* graphics memory is slow to read back */
+static void *fb[2];
+
+static void show(void) {
+	static int back;
+	ui_draw(&ui, canvas, SCREEN_W);
+	memcpy(fb[back], canvas, SCREEN_W * SCREEN_H * 4);
+	SceDisplayFrameBuf f = {sizeof(f), fb[back], SCREEN_W, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, SCREEN_W, SCREEN_H};
+	sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME);
+	back ^= 1;
+	sceDisplayWaitVblankStart();
+}
+
 static void act(Action a) {
+	if (a == DO_SAVE || a == DO_RESTORE || a == DO_DROP) { /* these take a while */
+		say(&WAIT, "");
+		show();
+	}
 	if (a == DO_SAVE) {
 		save();
 	} else if (a == DO_RESTORE) {
@@ -693,20 +682,17 @@ static void act(Action a) {
 			save();
 			/* Settings itself keeps its colour; its page stays off, as after a freeze. */
 			if (dropped_page && !(set_state(VC_HOME_FILES[HP_PAGE], VC_FROZE) && write_choices()))
-				say(0, "Couldn't save that. Restart the Vita and try again.");
-			if (ui.good)
-				say(1, "Turned off. They are Sony's again after a restart.");
-		} else if (!ok) {
-			say(0, "Couldn't save that. Check there is free space, then close this app and open it again.");
-		} else if (!write_choices()) { /* so that the plugin looks again */
-			say(0, "Couldn't save that. Check there is free space, then close this app and open it again.");
-		} else if (list_parts(ui.asked, sizeof(ui.asked), "T0")) {
-			char text[260];
-			snprintf(text, sizeof(text), "Kept. Still being tried: %s. Go back to the home screen for a minute, then open this app again.", ui.asked);
-			next_page();
-			say(1, text);
+				say(&NO_SPACE, "");
+			if (ui.mood == GOOD_NEWS)
+				say(&TURNED_OFF, "");
+		} else if (!ok || !write_choices()) { /* written so that the plugin looks again */
+			say(&NO_SPACE, "");
 		} else {
-			say(1, next_page() || get_state(VC_HOME_FILES[HP_PAGE]) == VC_TRY ? "Kept. " OPEN_PAGE : "Kept. They come back each time you run your hack. If one ever freezes the home screen, just restart.");
+			next_page();
+			if (list_parts(ui.asked, sizeof(ui.asked), "T0"))
+				say(strcmp(ui.asked, HOME_NAMES[HP_PAGE]) ? &STILL_TRYING : &OPEN_PAGE, ui.asked);
+			else
+				say(&KEPT, "");
 		}
 	}
 }
@@ -732,10 +718,8 @@ static int choice_from(const char *cfg, const char *key) {
 
 static void hello(void) {
 	int len = 0;
-	char names[120], text[300];
+	char names[120];
 	ui.installed = plugin_on();
-	say(0, "Choose what to change with L and R, then a colour or picture, then press X to save. SELECT picks a whole pink set. "
-	       "Pictures of your own: save them in the Vita's browser, or copy them to ux0:data/VitaColours.");
 	sceIoMkdir("ux0:data", 0777);
 	sceIoMkdir(OWN_DIR, 0777);
 	find_pictures(OWN_DIR, 0);
@@ -748,31 +732,26 @@ static void hello(void) {
 		show_picture();
 	}
 	free(cfg);
+	ui_saved(&ui);
+	say(ui.installed ? &ALL_ON : &WELCOME, "");
 	char *g = read_all(VC_GUARD, &len), boot = get_state(VC_BOOT);
 	if (!ui.installed) {
 		;
 	} else if (!plugin_same()) {
-		say(0, "This is another version than the one that is running. Press X to save once. Then turn the Vita fully off, turn it on and run your hack.");
+		say(&UPDATED, "");
 	} else if (list_parts(ui.asked, sizeof(ui.asked), "W")) {
 		ui.mode = ASK;
-		if (list_parts(names, sizeof(names), "F")) {
-			snprintf(text, sizeof(text), "%s didn't come through and is off. Press START later and send Claude a photo of the log.", names);
-			say(0, text);
-		} else
-			say(1, "The home screen came through.");
+		say(list_parts(names, sizeof(names), "F") ? &SOME_FROZE : &CAME_THROUGH, names);
 	} else if (list_parts(names, sizeof(names), "F")) {
-		snprintf(text, sizeof(text), "Off: %s. The Vita froze, or was turned off, while that was being tried. Press START and send Claude a photo of the log. "
-		         "To try it once more, use Undo all and set it up again.", names);
-		say(0, text);
+		say(&FROZE, names);
 	} else if (boot >= '0' + VC_BOOT_LIMIT) {
-		say(0, "The home screen didn't get through its first half minute twice, so everything on it is off. Press START for the log. Saving tries again.");
+		say(&BOOT_FAILED, "");
 	} else if (running() && (next_page() || (get_state(VC_HOME_FILES[HP_PAGE]) == VC_TRY && !list_parts(names, sizeof(names), "0")))) {
-		say(1, OPEN_PAGE);
+		say(&OPEN_PAGE, "");
 	} else if (list_parts(names, sizeof(names), "T0P") || get_state(VC_HOME_FILES[HP_COPY]) == VC_TRY || get_state(VC_HOME_FILES[HP_COPY]) == VC_OFF) {
-		say(0, "Some parts are still being tried. Go back to the home screen for a minute, then open this app again. If you haven't "
-		       "restarted the Vita and run your hack since saving, do that first.");
+		say(&STILL_TRYING, names[0] ? names : "Settings page");
 	} else if (g && g[0] >= '0' + VC_GUARD_LIMIT) {
-		say(0, "Settings closed early several times, so the colour switched itself off. Press START for the log. Saving tries again.");
+		say(&SETTINGS_FAILED, "");
 	}
 	free(g);
 	report(); /* so the file is there without asking for it */
@@ -784,22 +763,23 @@ int main(void) {
 		{SCE_CTRL_CROSS, K_CROSS}, {SCE_CTRL_CIRCLE, K_CIRCLE}, {SCE_CTRL_SQUARE, K_SQUARE},
 		{SCE_CTRL_TRIANGLE, K_TRIANGLE}, {SCE_CTRL_LTRIGGER, K_L}, {SCE_CTRL_RTRIGGER, K_R},
 		{SCE_CTRL_SELECT, K_SELECT}, {SCE_CTRL_START, K_START}};
-	void *fb[2] = {0};
 	const SceSize fb_size = (SCREEN_W * SCREEN_H * 4 + 0x3FFFF) & ~0x3FFFFu;
 	for (int i = 0; i < 2; i++) {
 		SceUID m = sceKernelAllocMemBlock("fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, fb_size, NULL);
 		if (m < 0 || sceKernelGetMemBlockBase(m, &fb[i]) < 0)
 			sceKernelExitProcess(1);
 	}
-	uint32_t *canvas = malloc(SCREEN_W * SCREEN_H * 4); /* graphics memory is slow to read back */
+	canvas = malloc(SCREEN_W * SCREEN_H * 4);
 	if (!canvas)
 		sceKernelExitProcess(1);
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 
 	ui_init(&ui);
+	say(&WAIT, "");
+	show();
 	hello();
 	unsigned last = ~0u;
-	int touching = 1, held = 0, redraw = 1, back = 0;
+	int touching = 1, held = 0, redraw = 1;
 	for (;;) {
 		SceCtrlData pad;
 		SceTouchData touch;
@@ -825,14 +805,10 @@ int main(void) {
 		}
 		touching = touch.reportNum > 0;
 
-		if (redraw) {
-			ui_draw(&ui, canvas, SCREEN_W);
-			memcpy(fb[back], canvas, SCREEN_W * SCREEN_H * 4);
-			SceDisplayFrameBuf f = {sizeof(f), fb[back], SCREEN_W, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, SCREEN_W, SCREEN_H};
-			sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME);
-			back ^= 1;
-			redraw = 0;
-		}
-		sceDisplayWaitVblankStart();
+		if (redraw)
+			show();
+		else
+			sceDisplayWaitVblankStart();
+		redraw = 0;
 	}
 }

@@ -13,11 +13,11 @@ static const uint32_t PALETTE[PALETTE_N] = {
 };
 static const char *const PART_NAMES[PARTS] = {"Settings", "Clock & icons", "Top bar", "Battery", "Guide icon"};
 static const char *const PART_HELP[PARTS] = {
-	"The Settings app, and its page on the home screen.",
-	"The time, the percent, Wi-Fi, Bluetooth and the house.",
-	"The strip behind the clock. Works best with a light theme on.",
-	"The filling of the battery.",
-	"The picture beside User's Guide on Settings' page."};
+	"The Settings app and its page on the home screen",
+	"The time, battery percentage, Wi-Fi and Bluetooth",
+	"The strip behind the clock. Best with a light theme",
+	"The filling of the battery icon",
+	"The picture next to User's Guide on the Settings page"};
 
 #define BG 0x14161D
 #define PANEL 0x222632
@@ -26,6 +26,7 @@ static const char *const PART_HELP[PARTS] = {
 #define GOOD 0x7BD88F
 #define WARN 0xFFC66D
 #define PINK 0xE538B1
+#define BUTTON 0x343B4E
 
 #define TAB_Y 64
 #define TAB_W 150
@@ -38,22 +39,48 @@ static const char *const PART_HELP[PARTS] = {
 #define BAR_Y 190
 #define BAR_STEP 60
 #define ARROW_W 60
+#define LINE 26
 
-typedef struct { int x, w; Key key; const char *label; } Button;
+typedef struct { Key key; const char *label; } Button;
+#define BUTTON_X 32
+#define BUTTON_GAP 8
 #define BUTTON_Y 488
 #define BUTTON_H 44
 static const Button ON_MAIN[] = {
-	{32, 104, K_CROSS, "X  Save"}, {144, 156, K_SQUARE, "[]  Fine-tune"}, {308, 146, K_CIRCLE, "O  Sony's"},
-	{462, 186, K_SELECT, "SELECT  Pink set"}, {656, 144, K_TRIANGLE, "/\\  Undo all"}, {808, 120, K_START, "START  Log"}, {0}};
-static const Button ON_TUNE[] = {{32, 104, K_CROSS, "X  Save"}, {144, 156, K_CIRCLE, "O  Back"}, {0}};
-static const Button ON_CONFIRM[] = {{32, 300, K_CROSS, "X  Yes, undo it all"}, {344, 180, K_CIRCLE, "O  Cancel"}, {0}};
-static const Button ON_REPORT[] = {{32, 100, K_CIRCLE, "O  Back"}, {140, 150, K_START, "START  Read it"}, {0}};
+	{K_CROSS, "Save"}, {K_SQUARE, "Fine-tune"}, {K_CIRCLE, "Original"},
+	{K_SELECT, "Pink theme"}, {K_TRIANGLE, "Remove all"}, {K_START, "Help"}, {0}};
+static const Button ON_TUNE[] = {{K_CROSS, "Save"}, {K_CIRCLE, "Back"}, {0}};
+static const Button ON_CONFIRM[] = {{K_CROSS, "Yes, remove it"}, {K_CIRCLE, "Cancel"}, {0}};
+static const Button ON_REPORT[] = {{K_CIRCLE, "Back"}, {K_START, "Read the log"}, {0}};
 static const Button ON_READING[] = {
-	{32, 100, K_CIRCLE, "O  Back"}, {140, 150, K_START, "START  Code"}, {298, 100, K_UP, "Up"}, {406, 100, K_DOWN, "Down"}, {0}};
-static const Button ON_ASK[] = {{32, 220, K_CROSS, "X  Yes, keep them"}, {264, 240, K_CIRCLE, "O  No, turn them off"}, {0}};
+	{K_CIRCLE, "Back"}, {K_START, "Code"}, {K_UP, "Up"}, {K_DOWN, "Down"}, {0}};
+static const Button ON_ASK[] = {{K_CROSS, "Yes, keep them"}, {K_CIRCLE, "No, turn them off"}, {0}};
 static const Button *const BUTTONS[] = {ON_MAIN, ON_TUNE, ON_CONFIRM, ON_REPORT, ON_ASK};
 
 static const Button *buttons(const Ui *ui) { return ui->mode == REPORT && ui->reading ? ON_READING : BUTTONS[ui->mode]; }
+
+static int width_of(const char *s, size_t n) {
+	int w = 0;
+	for (; n--; s++)
+		w += small.glyph[(*s < 32 || *s > 126 ? '?' : *s) - 32].advance;
+	return w;
+}
+
+static const char *key_name(Key k) { return k == K_SELECT ? "SELECT" : k == K_START ? "START" : ""; }
+
+/* The key's sign or name, then the label, with 10 dots around. */
+static int label_at(const Button *b) {
+	const char *name = key_name(b->key);
+	return 10 + (name[0] ? width_of(name, strlen(name)) + 10 : b->key == K_UP || b->key == K_DOWN ? 4 : 30);
+}
+static int button_width(const Button *b) { return label_at(b) + width_of(b->label, strlen(b->label)) + 12; }
+
+int ui_buttons_end(const Ui *ui) {
+	int x = BUTTON_X - BUTTON_GAP;
+	for (const Button *b = buttons(ui); b->label; b++)
+		x += BUTTON_GAP + button_width(b);
+	return x;
+}
 
 static int shift_of(int channel) { return 16 - 8 * channel; }
 
@@ -62,6 +89,19 @@ void ui_init(Ui *ui) {
 	ui->at = 16;
 	for (int i = 0; i < VC_PARTS; i++)
 		ui->colour[i] = PALETTE[ui->at];
+}
+
+void ui_saved(Ui *ui) {
+	memcpy(ui->saved.on, ui->on, sizeof(ui->on));
+	memcpy(ui->saved.colour, ui->colour, sizeof(ui->colour));
+	ui->saved.choice = ui->choice;
+}
+
+int ui_changed(const Ui *ui) {
+	for (int i = 0; i < VC_PARTS; i++)
+		if (ui->on[i] != ui->saved.on[i] || (ui->on[i] && ui->colour[i] != ui->saved.colour[i]))
+			return 1;
+	return ui->choice != ui->saved.choice;
 }
 
 void ui_code(Ui *ui, const char *s) {
@@ -187,10 +227,12 @@ Action ui_key(Ui *ui, Key k) {
 }
 
 Action ui_touch(Ui *ui, int x, int y) {
-	if (y >= BUTTON_Y - 6 && y < BUTTON_Y + BUTTON_H + 6)
-		for (const Button *b = buttons(ui); b->label; b++)
-			if (x >= b->x && x < b->x + b->w)
+	if (y >= BUTTON_Y - 6 && y < BUTTON_Y + BUTTON_H + 6) {
+		int left = BUTTON_X;
+		for (const Button *b = buttons(ui); b->label; left += button_width(b) + BUTTON_GAP, b++)
+			if (x >= left && x < left + button_width(b))
 				return ui_key(ui, b->key);
+	}
 	if (ui->mode == MAIN && y >= TAB_Y && y < TAB_Y + TAB_H && x >= 32 && x < 32 + PARTS * TAB_W)
 		go(ui, (x - 32) / TAB_W);
 	else if (ui->mode == MAIN && x >= GRID_X && y >= GRID_Y) {
@@ -218,7 +260,7 @@ static uint32_t *to;
 static int pitch;
 
 static void dot(int x, int y, uint32_t rgb, int a) {
-	if (x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H)
+	if (!to || x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H)
 		return;
 	uint32_t *p = &to[y * pitch + x], old = *p, out = 0xFF000000u;
 	for (int i = 0; i < 3; i++) {
@@ -258,13 +300,6 @@ static void picture(const unsigned char *c, int x, int y, int side) {
 		}
 }
 
-static int width_of(const char *s, size_t n) {
-	int w = 0;
-	for (; n--; s++)
-		w += small.glyph[(*s < 32 || *s > 126 ? '?' : *s) - 32].advance;
-	return w;
-}
-
 static int wrap(int x, int y, int w, uint32_t rgb, const char *s) {
 	while (*s) {
 		size_t end = 0, i = 0;
@@ -283,12 +318,38 @@ static int wrap(int x, int y, int w, uint32_t rgb, const char *s) {
 		memcpy(line, s, end);
 		line[end] = 0;
 		text(&small, x, y, rgb, line);
-		y += 26;
+		y += LINE;
 		s += end;
 		if (*s == ' ' || *s == '\n')
 			s++;
 	}
 	return y;
+}
+
+/* A PlayStation button's sign, 20 dots across round x, y. */
+static void sign(Key k, int cx, int cy) {
+	for (int j = -11; j <= 11; j++)
+		for (int i = -11; i <= 11; i++) {
+			int ax = i < 0 ? -i : i, ay = j < 0 ? -j : j, in = 0;
+			uint32_t rgb = 0;
+			if (k == K_CROSS) {
+				in = ax <= 8 && ay <= 8 && ax - ay <= 1 && ay - ax <= 1;
+				rgb = 0x8FB4F5;
+			} else if (k == K_CIRCLE) {
+				int d = i * i + j * j;
+				in = d <= 86 && d >= 50;
+				rgb = 0xF58A8F;
+			} else if (k == K_SQUARE) {
+				in = ax <= 8 && ay <= 8 && (ax > 5 || ay > 5);
+				rgb = 0xEDA0D8;
+			} else if (k == K_TRIANGLE) { /* sides twice as steep as wide */
+				int out = ay <= 8 && 2 * ax <= j + 9, hole = j <= 5 && 2 * ax <= j + 3;
+				in = out && !hole;
+				rgb = 0x7FD8B8;
+			}
+			if (in)
+				dot(cx + i, cy + j, rgb, 255);
+		}
 }
 
 /* Settings' page, roughly, as it will be. */
@@ -328,8 +389,13 @@ static void preview(const Ui *ui) {
 }
 
 static void arrow(int x, int right) {
-	rect(x, GRID_Y, ARROW_W, 176, 0x343B4E);
+	rect(x, GRID_Y, ARROW_W, 176, BUTTON);
 	text(&big, x + 20, GRID_Y + 70, TEXT, right ? ">" : "<");
+}
+
+int ui_lines(const char *message) {
+	to = NULL;
+	return wrap(0, 0, 860, 0, message) / LINE;
 }
 
 void ui_draw(const Ui *ui, uint32_t *px, int stride) {
@@ -339,7 +405,13 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 	rect(0, 0, SCREEN_W, SCREEN_H, BG);
 	text(&big, 32, 14, TEXT, "Vita Colours");
 	if (ui->mode != REPORT)
-		text(&small, 250, 26, ui->installed ? GOOD : DIM, ui->installed ? "On" : "Off: everything is as Sony made it");
+		{
+		int changed = ui_changed(ui), x = 250;
+		uint32_t rgb = changed ? WARN : ui->installed ? GOOD : DIM;
+		rect(x, 32, 10, 10, rgb);
+		text(&small, x + 18, 26, rgb, changed ? "Not saved yet" : ui->installed ? "On" : "Off");
+		text(&small, 928 - width_of("v" APP_VERSION, sizeof("v" APP_VERSION) - 1), 26, DIM, "v" APP_VERSION);
+	}
 
 	if (ui->mode == REPORT && !ui->reading) {
 		int side = ui->code[0] ? qrcodegen_getSize(ui->code) : 0, dot_size = side ? SCREEN_H / (side + 8) : 0;
@@ -351,11 +423,14 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 					if (qrcodegen_getModule(ui->code, i, j))
 						rect(x + (i + 4) * dot_size, y + (j + 4) * dot_size, dot_size, dot_size, 0);
 		}
-		int at = wrap(32, 74, 370, WARN, side ? "One photo of this screen is enough. Get all of the square in it, sharp, and send it to Claude."
-		                                      : "The code couldn't be made. Press START to read the log.");
-		at = wrap(32, at + 12, 370, TEXT, "A phone's camera can also read it as text.");
-		at = wrap(32, at + 12, 370, DIM, "The whole log is a file too:");
-		wrap(32, at, 370, GOOD, ui->saved_to);
+		int at = wrap(32, 66, 370, WARN, "Frozen Vita?");
+		at = wrap(32, at, 370, TEXT, "Hold the power button for 30 seconds, then turn it on. Your colours stay off until your hack runs.");
+		at = wrap(32, at + 10, 370, WARN, "Want to report a problem?");
+		at = wrap(32, at, 370, TEXT, side ? "Say what happened and add one sharp photo of this square. It holds the log and your list of plugins. Post it at:"
+		                                  : "Say what happened and add the log file below. Post it at:");
+		at = wrap(32, at, 370, GOOD, HELP_AT);
+		at = wrap(32, at + 10, 370, DIM, "The full log is saved here:");
+		wrap(32, at, 370, DIM, ui->saved_to);
 	} else if (ui->mode == REPORT) {
 		const char *s = ui->report;
 		for (int i = 0; i < ui->scroll && *s; i++) {
@@ -363,7 +438,7 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 			s = e ? e + 1 : s + strlen(s);
 		}
 		if (!*s)
-			text(&small, 32, 96, DIM, "(end of the report)");
+			text(&small, 32, 96, DIM, "(end of the log)");
 		for (int i = 0; i < 15 && *s; i++) {
 			const char *e = strchr(s, '\n');
 			text(&small, 32, 94 + i * 25, TEXT, s);
@@ -380,11 +455,12 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 		preview(ui);
 	}
 
+	if (ui->mode == MAIN)
+		text(&small, 800, TAB_Y + 7, DIM, "L / R: switch");
 	if (ui->mode == MAIN || ui->mode == TUNE)
-		wrap(GRID_X, 116, 500, DIM, PART_HELP[ui->part]);
+		text(&small, GRID_X, 116, TEXT, PART_HELP[ui->part]);
 	if (ui->mode == MAIN && ui->part < VC_PARTS) {
-		text(&small, GRID_X, 144, ui->on[ui->part] ? TEXT : WARN,
-		     ui->on[ui->part] ? "D-pad or touch: pick a colour.  L / R: next part." : "Now: Sony's colour. Pick one to change it.");
+		text(&small, GRID_X, 144, DIM, ui->on[ui->part] ? "D-pad or touch: pick a colour" : "Now: the original colour. Pick one to change it");
 		for (int i = 0; i < PALETTE_N; i++) {
 			int x = GRID_X + i % 8 * CELL, y = GRID_Y + i / 8 * CELL;
 			if (i == ui->at && ui->on[ui->part])
@@ -393,14 +469,14 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 		}
 	} else if (ui->mode == MAIN) {
 		int c = ui->choice;
-		text(&small, GRID_X, 144, TEXT, "Left / Right: choose a picture.  L / R: next part.");
+		text(&small, GRID_X, 144, DIM, "Left / Right: pick a picture");
 		arrow(GRID_X, 0);
 		arrow(GRID_X + 7 * CELL, 1);
 		rect(GRID_X + 70, GRID_Y, 340, 176, PANEL);
 		if (c != CHOICE_SONY && !ui->bad)
 			picture(ui->thumb, GRID_X + 192, GRID_Y + 12, THUMB);
 		if (c == CHOICE_SONY)
-			snprintf(b, sizeof(b), "Sony's own");
+			snprintf(b, sizeof(b), "The original");
 		else if (c == CHOICE_OURS)
 			snprintf(b, sizeof(b), "Plum the kitten");
 		else {
@@ -409,10 +485,10 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 		}
 		text(&small, GRID_X + 82, GRID_Y + 118, TEXT, b);
 		text(&small, GRID_X + 82, GRID_Y + 144, ui->bad ? WARN : DIM,
-		     ui->bad ? "Damaged, or over 4096 pixels." : ui->files ? "Your own pictures come after ours." : "No pictures of yours found yet.");
+		     ui->bad ? "Damaged, or over 4096 pixels" : ui->files ? "Press Right for your own pictures" : "Add yours to ux0:picture");
 	} else if (ui->mode == TUNE) {
 		static const char *const NAME[] = {"R", "G", "B"};
-		text(&small, GRID_X, 144, TEXT, "Up/Down: choose a bar.  Left/Right: change it.");
+		text(&small, GRID_X, 144, DIM, "Up / Down: pick a bar.  Left / Right: change it");
 		for (int c = 0; c < 3; c++) {
 			int y = BAR_Y + c * BAR_STEP, v = ui->colour[ui->part] >> shift_of(c) & 0xFF;
 			text(&small, GRID_X, y + 2, c == ui->channel ? TEXT : DIM, NAME[c]);
@@ -424,19 +500,29 @@ void ui_draw(const Ui *ui, uint32_t *px, int stride) {
 		}
 	} else if (ui->mode == CONFIRM) {
 		wrap(GRID_X, 124, 480, TEXT,
-		     "Put everything back to normal?\n \nThis removes the plugin, your saved colours and pictures' copies, and the "
-		     "lines this app added to the plugin list. Your own pictures and other plugins stay.");
+		     "Remove Vita Colours?\n \nYour Vita goes back to its original look after a restart.\n \n"
+		     "Your own pictures and your other plugins stay.");
 	} else if (ui->mode == ASK) {
-		int y = wrap(GRID_X, 124, 480, TEXT, "These came through the test:\n ");
+		int y = wrap(GRID_X, 124, 480, TEXT, "Do you want to keep these?\n ");
 		y = wrap(GRID_X, y, 480, GOOD, ui->asked);
-		wrap(GRID_X, y, 480, TEXT, " \nDo they look right? They come back each time you run your hack, unless you turn them off here.");
+		wrap(GRID_X, y, 480, TEXT, " \nThey stay on until you change them here.");
 	}
 	if (ui->mode != REPORT) {
-		rect(32, 366, 896, 110, PANEL);
-		wrap(48, 372, 864, ui->good ? GOOD : TEXT, ui->message);
+		uint32_t rgb = ui->mood == GOOD_NEWS ? GOOD : ui->mood == PROBLEM ? WARN : TEXT;
+		const char *rest = strchr(ui->message, '\n');
+		rect(32, 362, 896, 116, PANEL);
+		rect(32, 362, 4, 116, rgb);
+		text(&small, 52, 368, rgb, ui->message);
+		if (rest)
+			wrap(52, 368 + LINE, 860, TEXT, rest + 1);
 	}
+	int x = BUTTON_X;
 	for (const Button *k = buttons(ui); k->label; k++) {
-		rect(k->x, BUTTON_Y, k->w, BUTTON_H, 0x343B4E);
-		text(&small, k->x + 10, BUTTON_Y + 11, TEXT, k->label);
+		int w = button_width(k);
+		rect(x, BUTTON_Y, w, BUTTON_H, k->key == K_CROSS ? 0x3B5B9A : BUTTON);
+		sign(k->key, x + 20, BUTTON_Y + BUTTON_H / 2);
+		text(&small, x + 10, BUTTON_Y + 11, DIM, key_name(k->key));
+		text(&small, x + label_at(k), BUTTON_Y + 11, TEXT, k->label);
+		x += w + BUTTON_GAP;
 	}
 }
