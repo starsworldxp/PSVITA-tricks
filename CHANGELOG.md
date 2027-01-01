@@ -5,6 +5,7 @@
 The first public release.
 
 - Seven themes, and colors of your own for the Settings page, clock, top bar and battery
+- Four pictures to go beside User's Guide: a star, a heart, a planet and sparkles
 - Your own picture beside User's Guide, with favorites and a copy kept by the app
 - Shuffle, and up to three themes of your own
 - New parts are tried one at a time, and one that causes a freeze is turned off

@@ -33,7 +33,10 @@ vita_create_vpk(VitaColors.vpk VCOL00001 eboot.bin
   VERSION 01.00
   NAME "Vita Colors"
   FILE ${CMAKE_BINARY_DIR}/vitacolours.suprx vitacolours.suprx
-  FILE app/art/kitty.png kitty.png
+  FILE app/art/star.png ours.png
+  FILE app/art/heart.png heart.png
+  FILE app/art/planet.png planet.png
+  FILE app/art/sparkles.png sparkles.png
   FILE LICENSE LICENSE.txt
   FILE THIRD_PARTY.md THIRD_PARTY.txt
   FILE app/sce_sys/icon0.png sce_sys/icon0.png

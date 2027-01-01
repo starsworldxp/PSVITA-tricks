@@ -229,7 +229,10 @@ static unsigned char *open_choice(int c, int *w, int *h) {
 	int len = 0;
 	if (c < CHOICE_OURS || c >= CHOICE_FILE + ui.files)
 		return NULL;
-	char *file = read_upto(c == CHOICE_OURS ? "app0:kitty.png" : ui.file[c - CHOICE_FILE], &len, 24 * 1024 * 1024);
+	char ours[32] = "";
+	if (c < CHOICE_FILE)
+		snprintf(ours, sizeof(ours), "app0:%s.png", OUR_NAMES[c - CHOICE_OURS]);
+	char *file = read_upto(c < CHOICE_FILE ? ours : ui.file[c - CHOICE_FILE], &len, 24 * 1024 * 1024);
 	unsigned char *px = file ? picture_open((unsigned char *)file, len, w, h) : NULL;
 	free(file);
 	if (!px && c >= CHOICE_FILE) { /* moved, deleted or damaged: our copy of it */
@@ -581,6 +584,9 @@ static int set_parts(int retry) {
 
 /* ---- the buttons ---- */
 
+static int named(const char *v, size_t len);
+/* How a picture is written down: one of ours by its name, one of theirs by its file. */
+static const char *picture_name(int c) { return c < CHOICE_FILE ? OUR_NAMES[c - CHOICE_OURS] : ui.file[c - CHOICE_FILE]; }
 static int find_file(const char *v, size_t len);
 static void keep_copies(void);
 
@@ -599,7 +605,7 @@ static int write_lists(void) {
 			on |= l->on[p] << p;
 		at += (size_t)snprintf(b + at, sizeof(b) - at, "theme=%X %06X %06X %06X %06X %s\n", on, (unsigned)l->colour[0],
 			(unsigned)l->colour[1], (unsigned)l->colour[2], (unsigned)l->colour[3],
-			c == CHOICE_SONY ? "none" : c == CHOICE_OURS ? "ours" : ui.file[c - CHOICE_FILE]);
+			c == CHOICE_SONY ? "none" : picture_name(c));
 	}
 	sceIoMkdir("ur0:data", 0777);
 	sceIoMkdir(VC_DIR, 0777);
@@ -631,7 +637,7 @@ static void read_lists(void) {
 				ui.mine[ui.mines].look.on[p] = on >> p & 1;
 				ui.mine[ui.mines].look.colour[p] = rgb[p] & 0xFFFFFF;
 			}
-			ui.mine[ui.mines++].choice = !strcmp(pic, "none") ? CHOICE_SONY : !strcmp(pic, "ours") ? CHOICE_OURS : find_file(pic, strlen(pic));
+			ui.mine[ui.mines++].choice = !strcmp(pic, "none") ? CHOICE_SONY : named(pic, strlen(pic));
 		}
 	}
 	free(t);
@@ -644,7 +650,7 @@ static int write_choices(void) {
 		if (ui.on[i])
 			at += (size_t)snprintf(b + at, sizeof(b) - at, "%s=%06X\n", VC_NAMES[i], (unsigned)ui.colour[i]);
 	if (ui.choice != CHOICE_SONY)
-		at += (size_t)snprintf(b + at, sizeof(b) - at, "guide=%s\n", ui.choice == CHOICE_OURS ? "ours" : ui.file[ui.choice - CHOICE_FILE]);
+		at += (size_t)snprintf(b + at, sizeof(b) - at, "guide=%s\n", picture_name(ui.choice));
 	/* never the same twice, so the plugin sees that something was saved */
 	at += (size_t)snprintf(b + at, sizeof(b) - at, "saved=%llu\n", (unsigned long long)sceKernelGetProcessTimeWide());
 	return write_all(VC_CONFIG, b, (int)at);
@@ -823,7 +829,7 @@ static void list_times(char *to, size_t size) {
 static const char *saved_picture(void) {
 	int c = ui.saved.choice;
 	if (c < CHOICE_FILE)
-		return c == CHOICE_OURS ? "ours" : "none";
+		return c == CHOICE_SONY ? "none" : OUR_NAMES[c - CHOICE_OURS];
 	return exists(ui.file[c - CHOICE_FILE]) ? "photo" : "copy";
 }
 
@@ -970,6 +976,14 @@ static int find_file(const char *v, size_t len) {
 	return CHOICE_FILE + i;
 }
 
+/* The choice for what was written down. */
+static int named(const char *v, size_t len) {
+	for (int i = 0; i < OURS; i++)
+		if (strlen(OUR_NAMES[i]) == len && !strncmp(v, OUR_NAMES[i], len))
+			return CHOICE_OURS + i;
+	return find_file(v, len);
+}
+
 /* Copies of the pictures that are saved or in a kept theme, where there is none yet. */
 static void keep_copies(void) {
 	for (int i = -1; i < ui.mines; i++) {
@@ -995,9 +1009,7 @@ static int choice_from(const char *cfg, const char *key) {
 			continue;
 		const char *v = s + n + 1;
 		size_t len = strcspn(v, "\r\n");
-		if (len == 4 && !strncmp(v, "ours", 4))
-			return CHOICE_OURS;
-		return find_file(v, len);
+		return named(v, len);
 	}
 	return CHOICE_SONY;
 }
@@ -1024,7 +1036,7 @@ static void hello(void) {
 		got_thumb(ui.choice, small_picture(ui.choice));
 	ui_saved(&ui);
 	if (!ui.installed && ui.choice == CHOICE_SONY)
-		ui.choice = ui.saved.choice = CHOICE_OURS; /* the themes come with the kitten, until someone chooses */
+		ui.choice = ui.saved.choice = CHOICE_OURS; /* the themes come with the star, until someone chooses */
 	keep_copies(); /* for pictures chosen before there were copies */
 	char *g = read_all(VC_GUARD, &len), boot = get_state(VC_BOOT);
 	if (ui.installed && plugin_same())

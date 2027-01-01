@@ -34,7 +34,11 @@ typedef enum { DOWN, MOVE, UP } Finger;
 /* The colours of shared.h, then the picture. */
 enum { P_GUIDE = VC_PARTS, PARTS };
 /* What the picture can be; from CHOICE_FILE on, a file of someone's own. */
-enum { CHOICE_SONY, CHOICE_OURS, CHOICE_FILE, CHOICES = CHOICE_FILE + PICTURES };
+enum { CHOICE_SONY, CHOICE_STAR, CHOICE_HEART, CHOICE_PLANET, CHOICE_SPARKLES, CHOICE_FILE, CHOICES = CHOICE_FILE + PICTURES };
+#define CHOICE_OURS CHOICE_STAR /* the first of the app's own */
+#define OURS (CHOICE_FILE - CHOICE_OURS)
+/* Their names, in the package and in what is saved. The star takes the place of the picture that was "ours". */
+static const char *const OUR_NAMES[OURS] = {"ours", "heart", "planet", "sparkles"};
 
 typedef struct {
 	int on[VC_PARTS];          /* 0: Sony's colour */

@@ -243,7 +243,8 @@ static Box swatch_box(int i) { return (Box){50 + i * (860 - SWATCH_SIZE) / (SWAT
 static int short_row(const Ui *ui, int *list) {
 	int n = 0, hearts = 0;
 	list[n++] = CHOICE_SONY;
-	list[n++] = CHOICE_OURS;
+	for (int c = CHOICE_OURS; c < CHOICE_FILE; c++)
+		list[n++] = c;
 	if (ui->files)
 		list[n++] = ALL;
 	for (int i = 0; i < ui->files && hearts < SHORTCUTS; i++)
@@ -261,7 +262,7 @@ static int short_row(const Ui *ui, int *list) {
 	}
 	return n;
 }
-#define ROW_MOST (3 + SHORTCUTS + RECENTS)
+#define ROW_MOST (2 + OURS + SHORTCUTS + RECENTS)
 
 /* GRID */
 #define COLUMNS 8
@@ -324,7 +325,7 @@ static int mode_buttons(const Ui *ui, Button *b) {
 		b[n++] = (Button){{24, 58, 142, 50}, K_CIRCLE, "Cancel", CLEAR};
 		b[n++] = (Button){{806, 58, 130, 50}, K_CROSS, "Done", SOLID};
 		b[n++] = (Button){{630, 58, 164, 50}, K_TRIANGLE, "Shuffle", CLEAR};
-		b[n++] = (Button){{450, 58, 168, 50}, K_START, "Keep", CLEAR};
+		b[n++] = (Button){{178, 58, 160, 50}, K_START, "Keep", CLEAR};
 	} else if (ui->mode == GRID) {
 		b[n++] = (Button){{24, 17, 118, 50}, K_CIRCLE, "Back", FLAT};
 		b[n++] = (Button){{398, 17, 196, 50}, K_TRIANGLE, ui->oldest_first ? "Oldest first" : "Newest first", FLAT};

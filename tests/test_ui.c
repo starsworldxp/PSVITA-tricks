@@ -37,17 +37,22 @@ static void shot(const char *name) {
 	fclose(f);
 }
 
-static void kitten(void) {
+static void own_pictures(void) {
+	static const char *const FILES[OURS] = {"star", "heart", "planet", "sparkles"};
 	static unsigned char file[200000];
-	FILE *f = fopen("app/art/kitty.png", "rb");
-	assert(f);
-	int len = (int)fread(file, 1, sizeof(file), f), w, h;
-	fclose(f);
-	unsigned char *cat = picture_open(file, len, &w, &h);
-	ui.thumb[CHOICE_OURS] = calloc(THUMB * THUMB, 4);
-	assert(cat && ui.thumb[CHOICE_OURS]);
-	picture_fit((unsigned char *)ui.thumb[CHOICE_OURS], THUMB, 0, 0, THUMB, THUMB, cat, w, h);
-	free(cat);
+	for (int i = 0; i < OURS; i++) {
+		char path[64];
+		snprintf(path, sizeof(path), "app/art/%s.png", FILES[i]);
+		FILE *f = fopen(path, "rb");
+		assert(f);
+		int len = (int)fread(file, 1, sizeof(file), f), w, h;
+		fclose(f);
+		unsigned char *px = picture_open(file, len, &w, &h);
+		ui.thumb[CHOICE_OURS + i] = calloc(THUMB * THUMB, 4);
+		assert(px && ui.thumb[CHOICE_OURS + i]);
+		picture_fit((unsigned char *)ui.thumb[CHOICE_OURS + i], THUMB, 0, 0, THUMB, THUMB, px, w, h);
+		free(px);
+	}
 }
 
 static Action tap(int x, int y) {
@@ -91,7 +96,7 @@ int main(int argc, char **argv) {
 	ui_init(&ui);
 	ui.choice = ui.saved.choice = CHOICE_OURS;
 	assert(ui_wants(&ui) == CHOICE_OURS);
-	kitten();
+	own_pictures();
 	assert(ui_wants(&ui) < 0);
 	words();
 	for (int i = 0; ui_idle(&ui); i++)
@@ -229,9 +234,10 @@ int main(int argc, char **argv) {
 	assert(ui.choice == CHOICE_SONY);
 	ui_key(&ui, K_LEFT);
 	assert(ui.choice == CHOICE_SONY);
-	for (int i = 0; i < 5; i++)
+	for (int i = 0; i < OURS + 3; i++)
 		ui_key(&ui, K_RIGHT);
-	assert(ui.choice == CHOICE_OURS); /* past the way to all of them is nothing yet */
+	assert(ui.choice == CHOICE_SPARKLES); /* each of ours in turn; past the way to all of them is nothing yet */
+	ui.choice = CHOICE_OURS;
 	ui.files = 0;
 	ui_key(&ui, K_SQUARE);
 	assert(ui.mode == EDIT); /* no pictures, nothing to open */
@@ -240,7 +246,7 @@ int main(int argc, char **argv) {
 	ui.files = 1000;
 	for (int i = CHOICE_FILE + 1; i < CHOICE_FILE + 40; i++)
 		ui.thumb[i] = ui.thumb[CHOICE_OURS];
-	assert(tap(50 + 2 * 104 + 40, 460) == DO_NOTHING && ui.mode == GRID && ui.cell == 0);
+	assert(tap(50 + (OURS + 1) * 104 + 40, 460) == DO_NOTHING && ui.mode == GRID && ui.cell == 0);
 	assert(ui_wants(&ui) < 0);
 	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* a damaged one isn't taken */
 	ui_key(&ui, K_CROSS);
@@ -298,7 +304,7 @@ int main(int argc, char **argv) {
 	ui_used(&ui, CHOICE_FILE + 1);
 	ui_used(&ui, CHOICE_OURS);
 	assert(ui.recents == RECENTS && ui.recent[0] == CHOICE_FILE + 1 && ui.recent[1] == CHOICE_FILE + 15 && ui.recent[2] == CHOICE_FILE + 19);
-	ui.choice = CHOICE_OURS;
+	ui.choice = CHOICE_SPARKLES; /* the last of ours */
 	ui_key(&ui, K_RIGHT);
 	assert(ui.choice == CHOICE_FILE + 1);
 	ui_key(&ui, K_RIGHT);

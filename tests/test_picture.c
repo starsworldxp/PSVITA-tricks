@@ -67,7 +67,7 @@ int main(int argc, char **argv) {
 		free(in);
 	}
 	int len, w, h, out_len;
-	unsigned char *in = load("app/art/kitty.png", &len), *cat = picture_open(in, len, &w, &h);
+	unsigned char *in = load("app/art/star.png", &len), *cat = picture_open(in, len, &w, &h);
 	CHECK(cat && w > 100 && w <= 160);
 	free(in);
 	snprintf(path, sizeof(path), "%s/sticker.jpg", dir);

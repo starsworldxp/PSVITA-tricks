@@ -68,7 +68,7 @@ Press **Customize** on any theme:
 | **Clock** | The time, battery percentage, Wi-Fi and Bluetooth |
 | **Top bar** | The strip behind the clock |
 | **Battery** | The filling of the battery icon |
-| **Picture** | The picture beside User's Guide. Use your own, or Plum the kitten |
+| **Picture** | The picture beside User's Guide. Use your own, or the app's star, heart, planet or sparkles |
 
 ## Shuffle
 
