@@ -17,11 +17,7 @@ uint32_t mix(uint32_t a, uint32_t b, int t); /* t of 256 from a to b */
 void draw_to(Canvas c); /* where all of the below goes */
 void draw_within(Box b); /* only there from now on; all empty: everywhere again */
 void fill(Box b, uint32_t rgb);
-#define WASH_W 31 /* one for every 32 dots, and one more */
-#define WASH_H 18
-void wash(const uint32_t small[WASH_H][WASH_W]); /* spreads a few colours softly over a whole screen */
 void page(Box b, int r, uint32_t rgb); /* lit from the top left, as Settings' page is */
-void blend(Canvas dst, const uint32_t *a, const uint32_t *b, int t); /* t of 256 from a to b */
 void round_box(Box b, int r, uint32_t top, uint32_t bottom, int a);
 void ring(Box b, int r, int thick, uint32_t rgb, int a); /* just inside b */
 void shadow(Box b, int r, int spread, int down, uint32_t rgb, int a);

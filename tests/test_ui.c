@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../app/draw.h"
+#include "../app/gpu.h"
 #include "../app/picture.h"
 #include "../app/ui.h"
 
@@ -12,9 +13,19 @@ static uint32_t px[SCREEN_W * SCREEN_H];
 static Ui ui;
 static const char *dir = ".";
 
+/* Until all has come to rest. */
+static void ui_draw(void) {
+	int n = 0;
+	while (ui_frame(&ui, n ? 100 : 16)) {
+		gpu_show();
+		assert(++n < 60);
+	}
+	gpu_read(px);
+}
+
 static void shot(const char *name) {
 	char path[256];
-	ui_draw(&ui, px);
+	ui_draw();
 	snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
 	FILE *f = fopen(path, "wb");
 	assert(f);
@@ -63,7 +74,7 @@ static void words(void) {
 		assert(text_width(HEAD, w->title, 99) <= 384);
 		assert(!w->ok || text_width(LABEL, w->ok, 99) <= 130);
 		assert(!w->other || text_width(LABEL, w->other, 99) <= 130);
-		ui_draw(&ui, px);
+		ui_draw();
 		ui.above = NOTHING;
 	}
 }
@@ -84,14 +95,14 @@ int main(int argc, char **argv) {
 	assert(ui_wants(&ui) < 0);
 	words();
 	for (int i = 0; ui_idle(&ui); i++)
-		assert(i <= THEMES);
+		assert(i <= THEMES + 6);
 	shot("themes");
 
 	/* the row of themes: never past its ends, by button and by finger */
 	for (int i = 0; i < 20; i++) {
 		ui_key(&ui, K_RIGHT);
 		ui_tick(&ui, 16);
-		ui_draw(&ui, px);
+		ui_draw();
 	}
 	assert(ui.card == THEMES - 1);
 	settle();
@@ -250,7 +261,7 @@ int main(int argc, char **argv) {
 	for (int i = 0; i < 60; i++)
 		ui_key(&ui, K_RIGHT);
 	assert(ui.choice == CHOICE_FILE + SHORTCUTS - 1 && ui.scroll > 1000);
-	ui_draw(&ui, px);
+	ui_draw();
 	drag(100, 460, 950, 460);
 	drag(100, 460, 950, 460);
 	drag(100, 460, 950, 460);

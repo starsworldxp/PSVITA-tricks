@@ -23,6 +23,7 @@
 #include "draw.h"
 #include "picture.h"
 #include "taiconfig.h"
+#include "gpu.h"
 #include "ui.h"
 
 int taiReloadConfig(void); /* in the library, but not in its header */
@@ -252,7 +253,8 @@ static void forget_one(int added) {
 		}
 }
 
-static void make_thumb(int c) {
+/* Reads a picture's small copy, or makes one. In a thread of its own, as a large picture takes a second. */
+static uint32_t *small_picture(int c) {
 	char path[80];
 	int w, h, len = 0;
 	if (c >= CHOICE_FILE) {
@@ -260,11 +262,8 @@ static void make_thumb(int c) {
 		char *kept = read_all(path, &len);
 		unsigned char *px = kept ? picture_read((unsigned char *)kept, len, &w, &h) : NULL;
 		free(kept);
-		if (px && w == THUMB && h == THUMB) {
-			ui.thumb[c] = (uint32_t *)(void *)px;
-			forget_one(c);
-			return;
-		}
+		if (px && w == THUMB && h == THUMB)
+			return (uint32_t *)(void *)px;
 		free(px);
 	}
 	unsigned char *px = open_choice(c, &w, &h);
@@ -272,15 +271,69 @@ static void make_thumb(int c) {
 	if (small)
 		picture_fit((unsigned char *)small, THUMB, 0, 0, THUMB, THUMB, px, w, h);
 	free(px);
-	ui.thumb[c] = small;
-	ui.broken[c] = !small;
 	if (!small || c < CHOICE_FILE)
-		return;
-	forget_one(c);
+		return small;
 	unsigned char *png = picture_png((unsigned char *)small, THUMB, THUMB, &len);
 	if (png && !write_all(path, (char *)png, len))
 		sceIoRemove(path);
 	free(png);
+	return small;
+}
+
+static struct { SceUID go, done; int choice, busy; uint32_t *px; } maker;
+
+static int make_small(SceSize n, void *p) {
+	(void)n, (void)p;
+	for (;;) {
+		sceKernelWaitSema(maker.go, 1, NULL);
+		maker.px = small_picture(maker.choice);
+		sceKernelSignalSema(maker.done, 1);
+	}
+	return 0;
+}
+
+static void start_maker(void) {
+	maker.go = sceKernelCreateSema("go", 0, 0, 1, NULL);
+	maker.done = sceKernelCreateSema("done", 0, 0, 1, NULL);
+	SceUID t = sceKernelCreateThread("pictures", make_small, 0x10000110, 256 * 1024, 0, 0, NULL);
+	if (maker.go < 0 || maker.done < 0 || t < 0 || sceKernelStartThread(t, 0, NULL) < 0)
+		maker.busy = -1;
+}
+
+static void got_thumb(int c, uint32_t *px) {
+	ui.thumb[c] = px;
+	ui.broken[c] = !px;
+	if (px && c >= CHOICE_FILE)
+		forget_one(c);
+}
+
+/* Takes what is finished and asks for what is wanted next; whether there is something new. */
+static int fetch_thumbs(void) {
+	int c, news = 0;
+	if (maker.busy > 0 && sceKernelPollSema(maker.done, 1) >= 0) {
+		maker.busy = 0;
+		got_thumb(maker.choice, maker.px);
+		news = 1;
+	}
+	if (maker.busy > 0 || (c = ui_wants(&ui)) < 0)
+		return news;
+	if (maker.busy < 0) { /* no thread: here, then */
+		got_thumb(c, small_picture(c));
+		return 1;
+	}
+	maker.choice = c;
+	maker.busy = 1;
+	sceKernelSignalSema(maker.go, 1);
+	return news;
+}
+
+/* Nothing else may be at the pictures while they are saved. */
+static void rest_maker(void) {
+	if (maker.busy <= 0)
+		return;
+	sceKernelWaitSema(maker.done, 1, NULL);
+	maker.busy = 0;
+	got_thumb(maker.choice, maker.px);
 }
 
 static int empty_folder(const char *dir) {
@@ -681,19 +734,15 @@ static const char *tail(const char *s, size_t most) {
 	return line && line[1] ? line + 1 : t;
 }
 
-/* How long drawing takes on a real Vita, by what is on the screen. */
-enum { T_THEMES, T_SLIDE, T_COLOURS, T_PICTURES, T_GRID, T_COPY, T_COUNT };
-static struct { uint64_t us; int n; } took[T_COUNT];
-static void add_time(int what, uint64_t since) {
-	took[what].us += sceKernelGetProcessTimeWide() - since;
-	took[what].n++;
-}
+/* How many pictures a second a real Vita shows, and how long it works on each, by what is on the screen. */
+enum { T_THEMES, T_COLOURS, T_PICTURES, T_GRID, T_COUNT };
+static struct { uint64_t work, all; int n; } took[T_COUNT];
 static void list_times(char *to, size_t size) {
-	static const char *const NAMES[T_COUNT] = {"themes", "slide", "colours", "pictures", "grid", "copy"};
-	size_t at = (size_t)snprintf(to, size, "ms:");
+	static const char *const NAMES[T_COUNT] = {"themes", "colours", "pictures", "grid"};
+	size_t at = (size_t)snprintf(to, size, "fps/ms:");
 	for (int i = 0; i < T_COUNT; i++)
-		if (took[i].n && at < size)
-			at += (size_t)snprintf(to + at, size - at, " %s %d", NAMES[i], (int)(took[i].us / 1000 / (unsigned)took[i].n));
+		if (took[i].n && took[i].all && at < size)
+			at += (size_t)snprintf(to + at, size - at, " %s %d/%d", NAMES[i], (int)(took[i].n * 1000000ull / took[i].all), (int)(took[i].work / 1000 / (unsigned)took[i].n));
 }
 
 /* Everything, as a file and to read, and the ends of the logs as a code for one photo. */
@@ -772,34 +821,18 @@ static void keep_worked(void) {
 
 /* ---- the screen ---- */
 
-static uint32_t *now, *before; /* graphics memory is slow to read back */
-static uint32_t *fb[2];
-static int back;
-
-static void flip(void) {
-	SceDisplayFrameBuf f = {sizeof(f), fb[back], SCREEN_W, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, SCREEN_W, SCREEN_H};
-	sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME);
-	sceDisplayWaitSetFrameBuf(); /* until then the other one is still on the screen */
-	back ^= 1;
-}
-
-/* soft: what was there fades into what is there now. */
-static void show(int soft) {
-	uint32_t *t = before;
-	before = now;
-	now = t;
+/* Draws the next frame; whether more must follow. */
+static int show(int ms) {
 	uint64_t start = sceKernelGetProcessTimeWide();
-	ui_draw(&ui, now);
-	if (!ui.above && ui.mode != HELP && ui.mode != LOG)
-		add_time(ui.mode == GRID ? T_GRID : ui.mode == EDIT ? (ui.part == P_GUIDE ? T_PICTURES : T_COLOURS) : ui.pos & 255 ? T_SLIDE : T_THEMES, start);
-	for (int i = 1; soft && i < 5; i++) {
-		blend((Canvas){fb[back], SCREEN_W, SCREEN_H}, before, now, i * 256 / 5);
-		flip();
+	int more = ui_frame(&ui, ms), what = ui.mode == GRID ? T_GRID : ui.mode == EDIT ? (ui.part == P_GUIDE ? T_PICTURES : T_COLOURS) : T_THEMES;
+	uint64_t drawn = sceKernelGetProcessTimeWide();
+	gpu_show();
+	if (!ui.above && (ui.mode == THEMED || ui.mode == EDIT || ui.mode == GRID)) {
+		took[what].work += drawn - start;
+		took[what].all += sceKernelGetProcessTimeWide() - start;
+		took[what].n++;
 	}
-	start = sceKernelGetProcessTimeWide();
-	memcpy(fb[back], now, SCREEN_W * SCREEN_H * 4);
-	add_time(T_COPY, start);
-	flip();
+	return more;
 }
 
 static void act(Action a) {
@@ -809,8 +842,10 @@ static void act(Action a) {
 		write_lists();
 	if (a != DO_SAVE && a != DO_RETRY && a != DO_ORIGINAL && a != DO_RESTORE)
 		return;
+	rest_maker();
 	ui.above = BUSY;
-	show(1);
+	for (int i = 0; show(16) && i < 20; i++)
+		;
 	if (a == DO_RESTORE) {
 		restore();
 		return;
@@ -861,7 +896,7 @@ static void hello(void) {
 	}
 	free(cfg);
 	if (ui.choice != CHOICE_SONY)
-		make_thumb(ui.choice);
+		got_thumb(ui.choice, small_picture(ui.choice));
 	ui_saved(&ui);
 	if (!ui.installed && ui.choice == CHOICE_SONY)
 		ui.choice = ui.saved.choice = CHOICE_OURS; /* the themes come with the kitten, until someone chooses */
@@ -893,31 +928,21 @@ int main(void) {
 		{SCE_CTRL_CROSS, K_CROSS}, {SCE_CTRL_CIRCLE, K_CIRCLE}, {SCE_CTRL_SQUARE, K_SQUARE},
 		{SCE_CTRL_TRIANGLE, K_TRIANGLE}, {SCE_CTRL_LTRIGGER, K_L}, {SCE_CTRL_RTRIGGER, K_R},
 		{SCE_CTRL_SELECT, K_SELECT}, {SCE_CTRL_START, K_START}};
-	const SceSize fb_size = (SCREEN_W * SCREEN_H * 4 + 0x3FFFF) & ~0x3FFFFu;
-	for (int i = 0; i < 2; i++) {
-		void *at = NULL;
-		SceUID m = sceKernelAllocMemBlock("fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, fb_size, NULL);
-		if (m < 0 || sceKernelGetMemBlockBase(m, &at) < 0)
-			sceKernelExitProcess(1);
-		fb[i] = at;
-	}
-	now = calloc(SCREEN_W * SCREEN_H, 4);
-	before = calloc(SCREEN_W * SCREEN_H, 4);
-	if (!now || !before)
+	if (!gpu_init())
 		sceKernelExitProcess(1);
 	scePowerSetArmClockFrequency(444); /* as fast as any game may */
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 
 	ui_init(&ui);
 	hello();
-	show(1);
+	start_maker();
 	unsigned last = ~0u;
-	int touching = -1, held = 0, x = 0, y = 0; /* touching: -1 until the finger that opened the app is gone */
+	int touching = -1, held = 0, x = 0, y = 0, more = 1; /* touching: -1 until the finger that opened the app is gone */
 	uint64_t then = sceKernelGetProcessTimeWide();
 	for (;;) {
 		SceCtrlData pad;
 		SceTouchData touch;
-		int redraw = 0, scene = ui.mode * 8 + ui.above, want;
+		int redraw = more;
 		memset(&pad, 0, sizeof(pad));
 		memset(&touch, 0, sizeof(touch));
 		sceCtrlPeekBufferPositive(0, &pad, 1);
@@ -957,17 +982,11 @@ int main(void) {
 			touching = 0;
 		}
 		redraw |= ui_tick(&ui, ms);
-		int quiet = !redraw && !pad.buttons && !touch.reportNum; /* time to get things ready, one at a time */
-		if (quiet && (want = ui_wants(&ui)) >= 0) {
-			do /* several, if they are quick: drawing takes longer */
-				make_thumb(want);
-			while (sceKernelGetProcessTimeWide() - t < 200000 && (want = ui_wants(&ui)) >= 0);
-			redraw = 1;
-		} else if (quiet)
-			ui_idle(&ui);
+		redraw |= fetch_thumbs();
+		more = 0;
 		if (redraw)
-			show(scene != ui.mode * 8 + ui.above);
-		else
+			more = show(ms);
+		else if (pad.buttons || touch.reportNum || !ui_idle(&ui)) /* or there was time to get something ready */
 			sceDisplayWaitVblankStart();
 	}
 }

@@ -7,7 +7,7 @@
 #include "../shared.h"
 #include "words.h"
 
-#define APP_VERSION "0.96"
+#define APP_VERSION "0.97"
 #define HELP_AT "github.com/starsworldxp/\nPSVITA-tricks/issues" /* too long for one line */
 
 #define SCREEN_W 960
@@ -69,7 +69,7 @@ typedef struct {
 	char text[300];   /* ALERT */
 
 	char report[56 * 1024];
-	int line;
+	int line, reports; /* reports: how often there was a new one */
 	char saved_to[80];         /* where the report is as a file, or why it isn't */
 	unsigned char code[CODE_BYTES]; /* the short report as a QR code; code[0] is 0 if there is none */
 
@@ -86,7 +86,7 @@ int ui_wants(const Ui *ui);             /* a picture that is to be seen and has 
 Action ui_key(Ui *ui, Key k);
 Action ui_touch(Ui *ui, Finger f, int x, int y);
 int ui_tick(Ui *ui, int ms);            /* moves what is moving; whether anything did */
-int ui_idle(const Ui *ui);              /* gets a theme's picture ready, so that it slides in at once; 0 if all are */
+int ui_idle(const Ui *ui);              /* gets what may be needed soon ready; 0 if all of it is */
 int ui_alert_lines(const Ui *ui);       /* there is room for 7 */
-void ui_draw(Ui *ui, uint32_t *px);     /* pixels 0xAABBGGRR, SCREEN_W by SCREEN_H */
+int ui_frame(const Ui *ui, int ms);     /* draws the next frame, ms after the last one; whether more must follow */
 #endif

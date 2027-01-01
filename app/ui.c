@@ -6,6 +6,7 @@
 
 #include "../third_party/qrcodegen.h"
 #include "draw.h"
+#include "gpu.h"
 #include "picture.h"
 
 #define INK 0x1C1017
@@ -181,6 +182,7 @@ void ui_code(Ui *ui, const char *s) {
 	static uint8_t work[qrcodegen_BUFFER_LEN_MAX];
 	_Static_assert(CODE_BYTES >= qrcodegen_BUFFER_LEN_MAX, "room for any code");
 	memset(ui->code, 0, sizeof(ui->code));
+	ui->reports++;
 	if (!qrcodegen_encodeText(s, work, ui->code, qrcodegen_Ecc_LOW, 1, CODE_VERSION, qrcodegen_Mask_AUTO, 0))
 		ui->code[0] = 0;
 }
@@ -252,6 +254,7 @@ static Box alert_box(const Ui *ui) {
 }
 
 #define BUTTONS_MOST 4
+static int mode_buttons(const Ui *ui, Button *b);
 static int buttons(const Ui *ui, Button *b) {
 	int n = 0;
 	if (ui->above == BUSY)
@@ -265,6 +268,11 @@ static int buttons(const Ui *ui, Button *b) {
 		                  ui->words->ok_does == DO_RESTORE ? DANGER : PINK};
 		return n;
 	}
+	return mode_buttons(ui, b);
+}
+
+static int mode_buttons(const Ui *ui, Button *b) {
+	int n = 0;
 	if (ui->mode == THEMED) {
 		b[n++] = (Button){{258, 464, 212, 56}, K_CROSS, in_use(ui, ui->card) ? "In use" : "Use theme", SOLID};
 		b[n++] = (Button){{484, 464, 212, 56}, K_SQUARE, "Customise", CLEAR};
@@ -661,7 +669,7 @@ static int tick_grid(Ui *ui, int ms) {
 int ui_tick(Ui *ui, int ms) {
 	if (ui->mode == GRID)
 		return tick_grid(ui, ms);
-	ms = ms > 60 ? 60 : ms; /* with slow frames, still a slide and not a jump */
+	ms = ms > 40 ? 40 : ms; /* with slow frames, still a slide and not a jump */
 	int target = ui->card * 256, left = target - ui->pos, step = left * ms / 90;
 	if (!left)
 		return 0;
@@ -707,6 +715,9 @@ int ui_wants(const Ui *ui) {
 
 /* ---- drawing ---- */
 
+/* Everything is painted once, in pieces, and kept by the graphics chip (gpu.h),
+ * which puts them together for each frame. */
+
 static void guide(const Ui *ui, int choice, Box b) {
 	if (choice != CHOICE_SONY && ui->thumb[choice] && !ui->broken[choice]) {
 		image(ui->thumb[choice], THUMB, THUMB, b, 0, CLEARLY);
@@ -716,11 +727,17 @@ static void guide(const Ui *ui, int choice, Box b) {
 	icon(I_BOOK, b.x + b.w / 4, b.y + b.h / 4, b.w / 2, 3, WHITE);
 }
 
-/* Settings' page on the home screen, roughly, as it will be. wide: as large as the screen. */
-static void vita(const Ui *ui, const Look *l, int wide) {
+static void gate(int y) {
+	round_box((Box){350, y, 260, 146}, 14, WHITE, WHITE, 44);
+	ring((Box){350, y, 260, 146}, 14, 3, WHITE, 210);
+	round_box((Box){422, y + 96, 116, 34}, 7, 0x1E96D8, 0x1E96D8, 256);
+	text(LABEL, 480 - text_width(LABEL, "Start", 5) / 2, y + 100, WHITE, "Start");
+}
+
+/* Settings' page on the home screen, roughly, as a theme makes it. */
+static void vita(const Ui *ui, const Look *l) {
 	static uint32_t cell[VC_CELL_W * VC_CELL_H];
 	uint32_t c[VC_PARTS];
-	const int top = wide ? 36 : 54, left = wide ? 90 : 140, side = wide ? 104 : 126, low = wide ? 240 : 306;
 	for (int i = 0; i < VC_PARTS; i++)
 		c[i] = l->on[i] ? l->colour[i] : ORIGINAL[i];
 	fill((Box){0, 0, SCREEN_W, SCREEN_H}, 0xE4E0EA);
@@ -730,56 +747,161 @@ static void vita(const Ui *ui, const Look *l, int wide) {
 	text(LABEL, 836, 7, c[VC_ICONS], "65%");
 	picture_battery((unsigned char *)cell, c[VC_BATTERY], 3);
 	image(cell, VC_CELL_W, VC_CELL_H, (Box){893, 6, VC_CELL_W, VC_CELL_H}, 0, CLEARLY);
-	page(wide ? (Box){0, 40, SCREEN_W, SCREEN_H - 40} : (Box){56, 62, SCREEN_W - 112, SCREEN_H - 62}, wide ? 0 : 12, c[VC_SETTINGS]);
-	int y = (wide ? 40 : 62) + top;
-	round_box((Box){350, y, 260, 146}, 14, WHITE, WHITE, 44);
-	ring((Box){350, y, 260, 146}, 14, 3, WHITE, 210);
-	round_box((Box){422, y + 96, 116, 34}, 7, 0x1E96D8, 0x1E96D8, 256);
-	text(LABEL, 480 - text_width(LABEL, "Start", 5) / 2, y + 100, WHITE, "Start");
-	guide(ui, ui->choice, (Box){left, low, side, side});
-	text(SUB, left + side + 20, low + side / 2 - 15, WHITE, "User's Guide");
+	page((Box){56, 62, SCREEN_W - 112, SCREEN_H - 62}, 12, c[VC_SETTINGS]);
+	gate(116);
+	guide(ui, ui->choice, (Box){140, 306, 126, 126});
+	text(SUB, 286, 354, WHITE, "User's Guide");
 }
 
-/* The themes as small pictures, kept until something in them changes. */
+/* ---- pieces ---- */
+
+/* Whatever can be drawn can become a see-through piece: drawn on black and on white,
+ * the difference tells how clear each dot is. */
+typedef void (*Paint)(const Ui *ui, const int *a);
+static uint32_t under; /* black or white, while that is done */
+static uint32_t *canvas[2];
+
+static int canvases(void) {
+	for (int i = 0; i < 2; i++)
+		if (!canvas[i] && !(canvas[i] = malloc(SCREEN_W * SCREEN_H * 4)))
+			return 0;
+	return 1;
+}
+
+static void cut(const Ui *ui, Layer *l, int lx, int ly, Box at, Paint paint, const int *a) {
+	static uint32_t whole[256]; /* 65536 * 255 / i: no dividing per dot */
+	for (int i = 1; !whole[255] && i < 256; i++)
+		whole[i] = 65536u * 255 / (unsigned)i;
+	for (int i = 0; i < 2; i++) {
+		under = i ? WHITE : 0;
+		draw_to((Canvas){canvas[i], SCREEN_W, SCREEN_H});
+		int x = limit(at.x - 24, 0, SCREEN_W), y = limit(at.y - 24, 0, SCREEN_H);
+		draw_within((Box){0, 0, 0, 0});
+		fill((Box){x, y, limit(at.x + at.w + 24, 0, SCREEN_W) - x, limit(at.y + at.h + 24, 0, SCREEN_H) - y}, under);
+		draw_within(at);
+		paint(ui, a);
+	}
+	for (int y = at.y; y < at.y + at.h; y++) {
+		uint32_t *b = canvas[0] + y * SCREEN_W, *w = canvas[1] + y * SCREEN_W;
+		for (int x = at.x; x < at.x + at.w; x++) {
+			int solid = 255 - (int)(w[x] >> 8 & 255) + (int)(b[x] >> 8 & 255);
+			if (solid >= 255)
+				continue;
+			uint32_t p = b[x], k = whole[solid > 0 ? solid : 0], c[3];
+			for (int i = 0; i < 3; i++) {
+				c[i] = (p >> 8 * i & 255) * k >> 16;
+				c[i] = c[i] > 255 ? 255 : c[i];
+			}
+			b[x] = (uint32_t)(solid > 0 ? solid : 0) << 24 | c[2] << 16 | c[1] << 8 | c[0];
+		}
+	}
+	layer_put(l, lx, ly, at.w, at.h, canvas[0] + at.y * SCREEN_W + at.x, SCREEN_W);
+}
+
+/* A piece is known by what paints it and which one of those it is (a[0]); it is
+ * painted again only when the rest of a changes. */
+#define ABOUT 7
+typedef struct { Paint paint; int a[ABOUT]; Box at; Layer *l; unsigned used; } Piece;
+static Piece pieces[80];
+static unsigned frame = 1;
+static int painted; /* since ui_idle asked */
+
+static const Piece *piece(const Ui *ui, Paint paint, Box at, const int *about) {
+	int a[ABOUT] = {0};
+	Piece *p = NULL, *old = &pieces[0];
+	if (about)
+		memcpy(a, about, sizeof(a));
+	for (unsigned i = 0; i < sizeof(pieces) / sizeof(pieces[0]) && !p; i++) {
+		if (pieces[i].paint == paint && pieces[i].a[0] == a[0])
+			p = &pieces[i];
+		if (pieces[i].used < old->used)
+			old = &pieces[i];
+	}
+	if (p && !memcmp(p->a, a, sizeof(a))) {
+		p->used = frame;
+		return p->l ? p : NULL;
+	}
+	p = p ? p : old;
+	if (!p->l || p->at.w != at.w || p->at.h != at.h) {
+		layer_free(p->l);
+		p->l = layer_new(at.w, at.h);
+	}
+	p->paint = paint;
+	p->at = at;
+	p->used = frame;
+	memcpy(p->a, a, sizeof(a));
+	if (!p->l || !canvases())
+		return NULL;
+	cut(ui, p->l, 0, 0, at, paint, a);
+	painted = 1;
+	return p;
+}
+
+static uint32_t faded(int a) { return (uint32_t)limit(a, 0, 255) << 24 | 0xFFFFFF; }
+static uint32_t solid(uint32_t rgb) { return 0xFF000000u | (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF); }
+
+/* Moved by x, y from where it was painted. */
+static void put(const Piece *p, float x, float y, uint32_t tint) {
+	if (p && tint >> 24)
+		layer_draw(p->l, (Place){0, 0, (float)p->at.w, (float)p->at.h}, (Place){(float)p->at.x + x, (float)p->at.y + y, (float)p->at.w, (float)p->at.h}, tint);
+}
+
+/* Goes most of the way at once and the rest more slowly; whether it is still on its way. */
+static int ease(float *v, float to, int ms) {
+	float left = to - *v, part = (float)ms / 70;
+	if (left < 0.4f && left > -0.4f) {
+		*v = to;
+		return 0;
+	}
+	*v += left * (part > 1 ? 1 : part);
+	return 1;
+}
+
+/* ---- choosing a theme ---- */
+
+/* The themes as small pictures with their shadows. */
 #define CARD_W 580
 #define CARD_H 329
-static struct { uint32_t *px; Look look; const uint32_t *guide; int choice, used; } kept[THEMES + 1];
+#define EDGE 44 /* room for the shadow */
+static const Box CARD = {190, 60, CARD_W, CARD_H};
+static struct { Layer *l; Look look; const uint32_t *guide; int choice, used; } kept[THEMES + 1];
+static uint32_t *card_px;
+
+static void paint_card(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	shadow(CARD, 34, 30, 14, 0x200518, 110);
+	image(card_px, CARD_W, CARD_H, CARD, 34, FINELY);
+	ring(CARD, 34, 2, WHITE, 150);
+}
 
 static int is_kept(const Ui *ui, int card) {
 	Look l = card_look(ui, card);
 	return kept[card].used && same_look(&kept[card].look, &l) && kept[card].guide == ui->thumb[ui->choice] && kept[card].choice == ui->choice;
 }
 
-static uint32_t *card_picture(const Ui *ui, int card) {
-	static uint32_t *large;
-	Look l = card_look(ui, card);
-	const uint32_t *thumb = ui->thumb[ui->choice];
-	if (!kept[card].px)
-		kept[card].px = malloc(CARD_W * CARD_H * 4);
-	if (!large)
-		large = malloc(SCREEN_W * SCREEN_H * 4);
-	if (!kept[card].px || !large)
-		return NULL;
+static const Layer *card_layer(const Ui *ui, int card) {
 	if (is_kept(ui, card))
-		return kept[card].px;
+		return kept[card].l;
+	if (!kept[card].l)
+		kept[card].l = layer_new(CARD_W + 2 * EDGE, CARD_H + 2 * EDGE);
+	if (!card_px)
+		card_px = malloc(CARD_W * CARD_H * 4);
+	if (!kept[card].l || !card_px || !canvases())
+		return NULL;
 	kept[card].used = 1;
-	kept[card].look = l;
-	kept[card].guide = thumb;
+	kept[card].look = card_look(ui, card);
+	kept[card].guide = ui->thumb[ui->choice];
 	kept[card].choice = ui->choice;
-	draw_to((Canvas){large, SCREEN_W, SCREEN_H});
-	vita(ui, &l, 0);
-	shrink(kept[card].px, CARD_W, CARD_H, large, SCREEN_W, SCREEN_H);
-	return kept[card].px;
+	draw_to((Canvas){canvas[0], SCREEN_W, SCREEN_H});
+	vita(ui, &kept[card].look);
+	shrink(card_px, CARD_W, CARD_H, canvas[0], SCREEN_W, SCREEN_H);
+	cut(ui, kept[card].l, 0, 0, (Box){CARD.x - EDGE, CARD.y - EDGE, CARD_W + 2 * EDGE, CARD_H + 2 * EDGE}, paint_card, NULL);
+	return kept[card].l;
 }
 
-int ui_idle(const Ui *ui) {
-	for (int i = 0; ui->mode == THEMED && i < cards(ui); i++)
-		if (!is_kept(ui, i))
-			return card_picture(ui, i) != NULL;
-	return 0;
-}
-
-/* A soft backdrop in a theme's colours. */
+/* A soft backdrop in a theme's colours: a few dots, which the graphics chip spreads over the screen. */
+#define WASH_W 31
+#define WASH_H 18
 static void backdrop_of(const Look *l, uint32_t to[WASH_H][WASH_W]) {
 	uint32_t base = l->on[VC_SETTINGS] ? l->colour[VC_SETTINGS] : ORIGINAL[VC_SETTINGS], turned;
 	/* Its neighbour on the colour wheel, for depth: red and green swapped a little towards blue. */
@@ -795,55 +917,218 @@ static void backdrop_of(const Look *l, uint32_t to[WASH_H][WASH_W]) {
 }
 
 static void backdrop(const Ui *ui, int dark) { /* of 256 */
+	static Layer *l;
+	static uint32_t was[WASH_H][WASH_W];
 	uint32_t a[WASH_H][WASH_W], b[WASH_H][WASH_W];
 	int from = limit(ui->pos / 256, 0, cards(ui) - 1), t = ui->pos & 255;
-	Look l = card_look(ui, from);
-	backdrop_of(&l, a);
+	Look look = card_look(ui, from);
+	backdrop_of(&look, a);
 	if (t && from + 1 < cards(ui)) {
-		l = card_look(ui, from + 1);
-		backdrop_of(&l, b);
+		look = card_look(ui, from + 1);
+		backdrop_of(&look, b);
 		for (int y = 0; y < WASH_H; y++)
 			for (int x = 0; x < WASH_W; x++)
 				a[y][x] = mix(a[y][x], b[y][x], t);
 	}
 	for (int y = 0; y < WASH_H; y++)
 		for (int x = 0; x < WASH_W; x++)
-			a[y][x] = mix(a[y][x], 0x180412, dark);
-	wash((const uint32_t(*)[WASH_W])a);
+			a[y][x] = solid(mix(a[y][x], 0x180412, dark));
+	if (!l)
+		memset(was, 0, sizeof(was));
+	if (!l && !(l = layer_new(WASH_W, WASH_H)))
+		return;
+	if (memcmp(a, was, sizeof(a))) {
+		memcpy(was, a, sizeof(a));
+		layer_put(l, 0, 0, WASH_W, WASH_H, a[0], WASH_W);
+	}
+	layer_draw(l, (Place){0.5f, 0.5f, WASH_W - 1, WASH_H - 1}, (Place){0, 0, SCREEN_W, SCREEN_H}, 0xFFFFFFFF);
 }
 
 static void middle(int font, int y, uint32_t rgb, const char *s) { text(font, (SCREEN_W - text_width(font, s, 999)) / 2, y, rgb, s); }
 
-static void themes(const Ui *ui, uint32_t *px) {
-	int n = cards(ui), at = (ui->pos + 128) / 256;
-	for (int i = 0; i < n; i++)
-		if (abs(i * 256 - ui->pos) < 400)
-			card_picture(ui, i);
-	draw_to((Canvas){px, SCREEN_W, SCREEN_H});
+static void paint_name(const Ui *ui, const int *a) { middle(TITLE, 376, WHITE, card_name(ui, a[0])); }
+static void paint_dot(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	round_box((Box){4, 4, 8, 8}, 4, WHITE, WHITE, 256);
+}
+
+static void themes(const Ui *ui) {
+	int n = cards(ui), at = limit((ui->pos + 128) / 256, 0, n - 1);
 	backdrop(ui, 0);
 	for (int near = 1; near >= 0; near--) /* the one in front last */
 		for (int i = 0; i < n; i++) {
-			int off = i * 256 - ui->pos, far = limit(abs(off), 0, 256);
-			if ((i != at) != near || abs(off) >= 400)
+			float off = (float)(i * 256 - ui->pos) / 256, far = off < 0 ? -off : off;
+			far = far > 1 ? 1 : far;
+			if ((i != at) != near || off > 1.6f || off < -1.6f)
 				continue;
-			int w = CARD_W - 180 * far / 256, h = w * CARD_H / CARD_W, r = 34 - 8 * far / 256;
-			Box b = {480 + off * 572 / 256 - w / 2, 200 + 17 * far / 256 - h / 2, w, h};
-			shadow(b, r, 30, 14, 0x200518, 110);
-			uint32_t *small = card_picture(ui, i);
-			if (small)
-				image(small, CARD_W, CARD_H, b, r, ui->pos & 255 ? ROUGHLY : FINELY);
-			ring(b, r, 2, WHITE, 150 - 90 * far / 256);
+			const Layer *l = card_layer(ui, i);
+			float s = 1 - 0.31f * far, w = (CARD_W + 2 * EDGE) * s, h = (CARD_H + 2 * EDGE) * s;
+			if (l)
+				layer_draw(l, (Place){0, 0, CARD_W + 2 * EDGE, CARD_H + 2 * EDGE},
+				           (Place){480 + off * 572 - w / 2, 200.5f + 17 * far - h / 2, w, h}, 0xFFFFFFFF);
 		}
-	middle(TITLE, 376, WHITE, card_name(ui, limit(at, 0, n - 1)));
+	int away = abs(at * 256 - ui->pos);
+	put(piece(ui, paint_name, (Box){180, 370, 600, 60}, (const int[ABOUT]){at, own_card(ui)}), 0, 0, faded(255 - away * 2));
 	for (int i = 0; i < n; i++)
-		round_box((Box){480 - n * 17 / 2 + i * 17, 434, 8, 8}, 4, WHITE, WHITE, i == at ? 256 : 110);
+		put(piece(ui, paint_dot, (Box){0, 0, 16, 16}, NULL), (float)(480 - n * 17 / 2 + i * 17 - 4), 430, faded(i == at ? 255 : 110));
 }
 
-static void choice_ring(Box b, int r) {
-	Box o = {b.x - 6, b.y - 6, b.w + 12, b.h + 12};
-	round_box(o, r + 6, ACCENT, ACCENT, 256);
-	o = (Box){b.x - 3, b.y - 3, b.w + 6, b.h + 6};
-	round_box(o, r + 3, WHITE, WHITE, 256);
+/* ---- pictures ---- */
+
+static void paint_ring(const Ui *ui, const int *a) { /* around what is chosen: a[0] wide, corners a[1] */
+	(void)ui;
+	ring((Box){4, 4, a[0], a[0]}, a[1], 3, ACCENT, 256);
+	ring((Box){7, 7, a[0] - 6, a[0] - 6}, a[1] - 3, 3, WHITE, 256);
+}
+static void chosen(const Ui *ui, float x, float y, int w, int r) {
+	put(piece(ui, paint_ring, (Box){0, 0, w + 20, w + 20}, (const int[ABOUT]){w + 12, r + 6}), x - 10, y - 10, 0xFFFFFFFF);
+}
+
+#define ROUND 24
+static void paint_tile(const Ui *ui, const int *a) { /* a[0]: the picture, or -1 waiting, -2 damaged */
+	const Box b = {0, 0, THUMB, THUMB};
+	round_box(b, ROUND, 0xF8F0FD, 0xEADDF6, 256);
+	if (a[0] == -2)
+		icon(I_MARK, 32, 32, 40, 4, 0x9A86A6);
+	else if (a[0] == -1)
+		icon(I_DOTS, 37, 37, 30, 5, 0xB9A6C6);
+	else
+		image(ui->thumb[a[0]], THUMB, THUMB, b, ROUND, CLEARLY);
+}
+static void paint_heart(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	round_box((Box){2, 2, 26, 26}, 13, ACCENT, ACCENT, 256);
+	icon(I_HEART, 6, 6, 18, 4, WHITE);
+}
+
+/* The pictures seen lately, all in one layer. */
+#define SHEET_X 9
+#define SHEET_Y 9
+#define SHEET_STEP (THUMB + 2)
+static int unpainted; /* some had to wait for the next frame */
+
+static void tile(const Ui *ui, int c, Place to) {
+	static Layer *all;
+	static struct { int choice; unsigned used; } slot[SHEET_X * SHEET_Y];
+	static unsigned at_frame;
+	static int now;
+	int found = -1, old = 0;
+	if (!all && !(all = layer_new(SHEET_X * SHEET_STEP, SHEET_Y * SHEET_STEP)))
+		return;
+	if (at_frame != frame) {
+		at_frame = frame;
+		now = 0;
+	}
+	for (int i = 0; i < SHEET_X * SHEET_Y && found < 0; i++) {
+		if (slot[i].used && slot[i].choice == c)
+			found = i;
+		if (slot[i].used < slot[old].used)
+			old = i;
+	}
+	if (found < 0 && ui->thumb[c] && !ui->broken[c] && canvases()) {
+		if (now++ < 6) {
+			static const uint32_t none[SHEET_STEP * SHEET_STEP];
+			found = old;
+			slot[found].choice = c;
+			layer_put(all, found % SHEET_X * SHEET_STEP, found / SHEET_X * SHEET_STEP, SHEET_STEP, SHEET_STEP, none, SHEET_STEP);
+			cut(ui, all, found % SHEET_X * SHEET_STEP + 1, found / SHEET_X * SHEET_STEP + 1, (Box){0, 0, THUMB, THUMB}, paint_tile, &c);
+		} else
+			unpainted = 1;
+	}
+	if (found >= 0) {
+		slot[found].used = frame;
+		layer_draw(all, (Place){(float)(found % SHEET_X * SHEET_STEP + 1), (float)(found / SHEET_X * SHEET_STEP + 1), THUMB, THUMB}, to, 0xFFFFFFFF);
+	} else {
+		const Piece *p = piece(ui, paint_tile, (Box){0, 0, THUMB, THUMB}, (const int[ABOUT]){ui->broken[c] ? -2 : -1});
+		if (p)
+			layer_draw(p->l, (Place){0, 0, THUMB, THUMB}, to, 0xFFFFFFFF);
+	}
+	if (c >= CHOICE_FILE && ui->favourite[c - CHOICE_FILE])
+		put(piece(ui, paint_heart, (Box){0, 0, 30, 30}, NULL), to.x + to.w - 32, to.y + to.h - 32, 0xFFFFFFFF);
+}
+
+static void paint_many(const Ui *ui, const int *a) {
+	char many[40];
+	(void)ui;
+	text(SUB, 160, 15, WHITE, "All pictures");
+	snprintf(many, sizeof(many), "%d of %d", a[1] + 1, a[2]);
+	text(TINY, 160, 44, 0xE8D6E2, many);
+}
+static void paint_frame(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	ring((Box){1, 1, THUMB + 12, THUMB + 12}, ROUND + 6, 5, WHITE, 256);
+}
+
+static float seen_down, seen_scroll, frame_x, frame_y, ring_x; /* where things are on their way */
+
+static int grid(const Ui *ui, int ms) {
+	int moving = 0;
+	if (ui->finger || ui->speed)
+		seen_down = (float)ui->down;
+	else
+		moving |= ease(&seen_down, (float)ui->down, ms);
+	float shift = (float)ui->down - seen_down;
+	Box c = cell_box(ui, ui->cell);
+	moving |= ease(&frame_x, (float)c.x, ms);
+	moving |= ease(&frame_y, (float)(c.y + ui->down), ms);
+	backdrop(ui, 110);
+	put(piece(ui, paint_many, (Box){150, 8, 240, 62}, (const int[ABOUT]){0, ui->cell, ui->files}), 0, 0, 0xFFFFFFFF);
+	gpu_within((Box){0, GRID_TOP, SCREEN_W, SCREEN_H - GRID_TOP});
+	for (int i = limit((int)seen_down / CELL_STEP, 0, PICTURES) * COLUMNS; i < ui->files; i++) {
+		Box b = cell_box(ui, i);
+		if ((float)b.y + shift >= SCREEN_H)
+			break;
+		tile(ui, cell_choice(ui, i), (Place){(float)b.x, (float)b.y + shift, THUMB, THUMB});
+	}
+	put(piece(ui, paint_frame, (Box){0, 0, THUMB + 14, THUMB + 14}, NULL), frame_x - 7, frame_y - seen_down - 7, 0xFFFFFFFF);
+	gpu_within((Box){0, 0, 0, 0});
+	return moving;
+}
+
+/* ---- their own colours ---- */
+
+static const Box PAGE = {0, 40, SCREEN_W, SCREEN_H - 40};
+/* The light on the page is the same on any colour. */
+static void paint_light(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	page(PAGE, 0, under);
+}
+/* White, to be tinted. */
+static void paint_bar(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	icon(I_WIFI, 18, 6, 28, 2.8f, WHITE);
+	text(LABEL, 744, 7, WHITE, "7:00 PM");
+	text(LABEL, 836, 7, WHITE, "65%");
+}
+static void paint_battery(const Ui *ui, const int *a) {
+	static uint32_t cell[VC_CELL_W * VC_CELL_H];
+	(void)ui;
+	picture_battery((unsigned char *)cell, (uint32_t)a[1], 3);
+	image(cell, VC_CELL_W, VC_CELL_H, (Box){893, 6, VC_CELL_W, VC_CELL_H}, 0, CLEARLY);
+}
+static void paint_gate(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	gate(76);
+	text(SUB, 214, 277, WHITE, "User's Guide");
+}
+static void paint_guide(const Ui *ui, const int *a) { guide(ui, a[1], (Box){90, 240, THUMB, THUMB}); }
+
+static int part_round(int part) { return part == P_GUIDE ? 30 : part == VC_SETTINGS ? 24 : 14; }
+static void paint_part(const Ui *ui, const int *a) { /* which one; a[0] & 8: chosen */
+	int part = a[0] & 7, r = part_round(part);
+	Box p = PART_AT[part];
+	(void)ui;
+	if (a[0] & 8) {
+		ring((Box){p.x - 2, p.y - 2, p.w + 4, p.h + 4}, r + 2, 2, ACCENT, 256);
+		ring(p, r, 3, WHITE, 256);
+	} else
+		ring(p, r, 2, part == P_GUIDE ? WHITE : 0x909090, 90);
+}
+static void show_part(const Ui *ui, int part, int is_chosen) {
+	Box p = PART_AT[part];
+	int x = limit(p.x - 3, 0, SCREEN_W), y = limit(p.y - 3, 0, SCREEN_H);
+	Box at = {x, y, limit(p.x + p.w + 3, 0, SCREEN_W) - x, limit(p.y + p.h + 3, 0, SCREEN_H) - y};
+	put(piece(ui, paint_part, at, (const int[ABOUT]){part | is_chosen << 3}), 0, 0, 0xFFFFFFFF);
 }
 
 static void badge(Box b, const char *s, uint32_t rgb, uint32_t back, int a) {
@@ -851,23 +1136,20 @@ static void badge(Box b, const char *s, uint32_t rgb, uint32_t back, int a) {
 	text(TINY, b.x + (b.w - text_width(TINY, s, 9)) / 2, b.y + b.h / 2 - 10, rgb, s);
 }
 
-static void slider(const Ui *ui, int i) {
-	Box b = slider_box(ui, i);
-	int hue = sliders(ui) == 2 && !i, s = ui->pick[ui->part].swatch, x = b.x + (b.w - 46) * slid(ui, i) / 100;
-	round_box(b, 11, WHITE, WHITE, 256);
-	for (int k = 0; k < b.w; k += 2) { /* in strips, each as round as the whole */
-		int v = k * 100 / b.w;
-		uint32_t c = hue ? of_hue(v * 359 / 100) : shaded(s, ui->pick[ui->part].hue, v);
-		draw_within((Box){b.x + k, b.y, 2, b.h});
-		round_box(b, 11, c, c, 256);
-	}
-	draw_within((Box){0, 0, 0, 0});
-	ring(b, 11, 1, 0, 34);
-	Box knob = {x, b.y - 4, 46, 30};
-	shadow(knob, 15, 9, 3, 0, 90);
-	round_box(knob, 15, WHITE, WHITE, 256);
-	if (ui->row == i + 1)
-		ring(knob, 15, 3, ACCENT, 256);
+static void paint_sheet(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	shadow(SHEET, 40, 36, 10, 0x200518, 110);
+	glass(SHEET, 40, 206);
+	badge(LR[0], "L", INK, 0, 26);
+	badge(LR[1], "R", INK, 0, 26);
+}
+static void paint_title(const Ui *ui, const int *a) {
+	(void)ui;
+	middle(SUB, 381, INK, PART_NAMES[a[0]]);
+}
+static void paint_same(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	middle(BODY, 481, GREY, "The original colour");
 }
 
 static void rainbow(Box b) {
@@ -879,80 +1161,10 @@ static void rainbow(Box b) {
 	draw_within((Box){0, 0, 0, 0});
 }
 
-static void tile(const Ui *ui, int c, Box b, int r) {
-	const int mid = b.w / 2;
-	round_box(b, r, 0xF8F0FD, 0xEADDF6, 256);
-	if (ui->broken[c])
-		icon(I_MARK, b.x + mid - 20, b.y + mid - 20, 40, 4, 0x9A86A6);
-	else if (ui->thumb[c])
-		image(ui->thumb[c], THUMB, THUMB, b, r, CLEARLY);
-	else
-		icon(I_DOTS, b.x + mid - 15, b.y + mid - 15, 30, 5, 0xB9A6C6);
-	if (c >= CHOICE_FILE && ui->favourite[c - CHOICE_FILE]) {
-		round_box((Box){b.x + b.w - 30, b.y + b.h - 30, 26, 26}, 13, ACCENT, ACCENT, 256);
-		icon(I_HEART, b.x + b.w - 26, b.y + b.h - 26, 18, 4, WHITE);
-	}
-}
-
-static void grid(const Ui *ui) {
-	char many[40];
-	text(SUB, 160, 15, WHITE, "All pictures");
-	snprintf(many, sizeof(many), "%d of %d", ui->cell + 1, ui->files);
-	text(TINY, 160, 44, 0xE8D6E2, many);
-	draw_within((Box){0, GRID_TOP, SCREEN_W, SCREEN_H - GRID_TOP});
-	for (int i = ui->down / CELL_STEP * COLUMNS; i < ui->files && cell_box(ui, i).y < SCREEN_H; i++) {
-		Box b = cell_box(ui, i);
-		if (i == ui->cell)
-			round_box((Box){b.x - 5, b.y - 5, b.w + 10, b.h + 10}, 23, WHITE, WHITE, 256);
-		tile(ui, cell_choice(ui, i), b, 18);
-	}
-	draw_within((Box){0, 0, 0, 0});
-}
-
-static void edit(const Ui *ui) {
-	Look l;
-	memcpy(l.on, ui->on, sizeof(l.on));
-	memcpy(l.colour, ui->colour, sizeof(l.colour));
-	vita(ui, &l, 1);
-	for (int i = PARTS - 1; i >= 0; i--)
-		if (i != ui->part && i != VC_SETTINGS && i != VC_BAR)
-			ring(PART_AT[i], i == P_GUIDE ? 30 : 12, 2, i == P_GUIDE ? WHITE : 0x909090, 90);
-	Box p = PART_AT[ui->part];
-	int r = ui->part == P_GUIDE ? 30 : ui->part == VC_SETTINGS ? 24 : 14;
-	ring((Box){p.x - 2, p.y - 2, p.w + 4, p.h + 4}, r + 2, 2, ACCENT, 256);
-	ring(p, r, 3, WHITE, 256);
-
-	shadow(SHEET, 40, 36, 10, 0x200518, 110);
-	glass(SHEET, 40, 200);
-	badge(LR[0], "L", INK, 0, 26);
-	badge(LR[1], "R", INK, 0, 26);
-	middle(SUB, 381, INK, PART_NAMES[ui->part]);
-	if (ui->part == P_GUIDE) {
-		draw_within((Box){34, SHEET.y, SHEET.w - 20, SHEET.h});
-		int list[ROW_MOST], n = short_row(ui, list);
-		for (int i = 0; i < n; i++) {
-			Box b = tile_box(ui, i);
-			if (b.x > 940 || b.x + b.w < 20)
-				continue;
-			if (list[i] == ui->choice)
-				choice_ring(b, 22);
-			if (list[i] == CHOICE_SONY) {
-				round_box(b, 22, 0xF26A35, 0xDE5222, 256);
-				text(TINY, b.x + (b.w - text_width(TINY, "Original", 8)) / 2, b.y + 34, WHITE, "Original");
-			} else if (list[i] == ALL) {
-				round_box(b, 22, WHITE, WHITE, 256);
-				icon(I_SQUARE, b.x + 32, b.y + 18, 24, 2.6f, INK);
-				text(TINY, b.x + (b.w - text_width(TINY, "See all", 7)) / 2, b.y + 50, INK, "See all");
-			} else
-				tile(ui, list[i], b, 22);
-		}
-		draw_within((Box){0, 0, 0, 0});
-		return;
-	}
+static void paint_swatches(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
 	for (int i = 0; i < SWATCHES; i++) {
 		Box b = swatch_box(i);
-		if (i == ui->pick[ui->part].swatch)
-			choice_ring(b, b.w / 2);
 		if (i == S_OWN) {
 			rainbow(b);
 		} else if (i == S_ORIGINAL) {
@@ -962,36 +1174,108 @@ static void edit(const Ui *ui) {
 			round_box(b, b.w / 2, SWATCH[i], SWATCH[i], 256);
 		ring(b, b.w / 2, 1, 0, 34);
 	}
-	for (int i = 0; i < sliders(ui); i++)
-		slider(ui, i);
-	if (!ui->on[ui->part])
-		middle(BODY, 481, GREY, "The original colour");
 }
 
-static void menu(const Ui *ui) {
-	static const Icon SIGNS[3] = {I_HELP, I_UNDO, I_BIN};
-	shadow(MENU_BOX, 34, 36, 12, 0x200518, 120);
-	glass(MENU_BOX, 34, 190);
-	round_box((Box){MENU_BOX.x + 10, menu_y(ui->item), MENU_BOX.w - 20, 52}, 24, 0, 0, 20);
-	for (int i = 0; i < 3; i++) {
-		uint32_t c = i == 2 ? RED : INK;
-		icon(SIGNS[i], MENU_BOX.x + 24, menu_y(i) + 13, 26, 2.4f, c);
-		text(LABEL, MENU_BOX.x + 66, menu_y(i) + 12, c, MENU_ITEMS[i]);
+static void paint_track(const Ui *ui, const int *a) { /* a: which of how many, the colour and the hue it is made of */
+	Box b = {8, 8, a[2], 22};
+	(void)ui;
+	round_box(b, 11, WHITE, WHITE, 256);
+	for (int k = 0; k < b.w; k += 2) { /* in strips, each as round as the whole */
+		int v = k * 100 / b.w;
+		uint32_t c = a[1] ? of_hue(v * 359 / 100) : shaded(a[3], a[4], v);
+		draw_within((Box){b.x + k, b.y, 2, b.h});
+		round_box(b, 11, c, c, 256);
+	}
+	draw_within((Box){0, 0, 0, 0});
+	ring(b, 11, 1, 0, 34);
+}
+static void paint_knob(const Ui *ui, const int *a) {
+	const Box knob = {12, 12, 46, 30};
+	(void)ui;
+	shadow(knob, 15, 9, 3, 0, 90);
+	round_box(knob, 15, WHITE, WHITE, 256);
+	if (a[0])
+		ring(knob, 15, 3, ACCENT, 256);
+}
+static void slider(const Ui *ui, int i) {
+	Box b = slider_box(ui, i);
+	int hue = sliders(ui) == 2 && !i, s = ui->pick[ui->part].swatch;
+	put(piece(ui, paint_track, (Box){0, 0, b.w + 16, 38}, (const int[ABOUT]){b.w * 2 + hue, hue, b.w, hue ? 0 : s, !hue && s == S_OWN ? ui->pick[ui->part].hue : 0}),
+	    (float)(b.x - 8), (float)(b.y - 8), 0xFFFFFFFF);
+	put(piece(ui, paint_knob, (Box){0, 0, 70, 56}, (const int[ABOUT]){ui->row == i + 1}),
+	    (float)b.x + (float)((b.w - 46) * slid(ui, i)) / 100 - 12, (float)(b.y - 16), 0xFFFFFFFF);
+}
+
+static void paint_special(const Ui *ui, const int *a) { /* Sony's picture, and the way to all of them */
+	const Box b = {0, 0, TILE, TILE};
+	(void)ui;
+	if (a[0]) {
+		round_box(b, 20, WHITE, WHITE, 256);
+		icon(I_SQUARE, 32, 18, 24, 2.6f, INK);
+		text(TINY, (TILE - text_width(TINY, "See all", 7)) / 2, 50, INK, "See all");
+	} else {
+		round_box(b, 20, 0xF26A35, 0xDE5222, 256);
+		text(TINY, (TILE - text_width(TINY, "Original", 8)) / 2, 34, WHITE, "Original");
 	}
 }
 
-static void dim(int a) { round_box((Box){0, 0, SCREEN_W, SCREEN_H}, 0, 0x180412, 0x180412, a); }
-
-static void alert(const Ui *ui) {
-	Box b = alert_box(ui);
-	dim(70);
-	shadow(b, 40, 40, 16, 0x200518, 130);
-	glass(b, 40, 196);
-	text(HEAD, b.x + 28, b.y + 28, INK, ui->words->title);
-	paragraph(BODY, b.x + 28, b.y + 74, ALERT_IN, GREY, ui->text, 1);
+static int short_pictures(const Ui *ui, int ms) {
+	int list[ROW_MOST], n = short_row(ui, list), moving = 0;
+	if (ui->finger)
+		seen_scroll = (float)ui->scroll;
+	else
+		moving = ease(&seen_scroll, (float)ui->scroll, ms);
+	gpu_within((Box){34, SHEET.y, SHEET.w - 20, SHEET.h});
+	for (int i = 0; i < n; i++) {
+		Box b = tile_box(ui, i);
+		float x = (float)(b.x + ui->scroll) - seen_scroll;
+		if (x > 940 || x + TILE < 20)
+			continue;
+		if (list[i] == CHOICE_SONY || list[i] == ALL)
+			put(piece(ui, paint_special, (Box){0, 0, TILE, TILE}, (const int[ABOUT]){list[i] == ALL}), x, (float)b.y, 0xFFFFFFFF);
+		else
+			tile(ui, list[i], (Place){x, (float)b.y, TILE, TILE});
+		if (list[i] == ui->choice)
+			chosen(ui, x, (float)b.y, TILE, 20);
+	}
+	gpu_within((Box){0, 0, 0, 0});
+	return moving;
 }
 
-static void help(const Ui *ui) {
+static uint32_t shown_colour(const Ui *ui, int part) { return ui->on[part] ? ui->colour[part] : ORIGINAL[part]; }
+
+static int edit(const Ui *ui, int ms) {
+	const Box half = {0, 330, SCREEN_W, SCREEN_H - 330};
+	gpu_fill((Place){0, 0, SCREEN_W, 40}, solid(shown_colour(ui, VC_BAR)));
+	gpu_fill((Place){0, 40, SCREEN_W, SCREEN_H - 40}, solid(shown_colour(ui, VC_SETTINGS)));
+	put(piece(ui, paint_light, PAGE, NULL), 0, 0, 0xFFFFFFFF);
+	put(piece(ui, paint_bar, (Box){0, 0, 892, 40}, NULL), 0, 0, solid(shown_colour(ui, VC_ICONS)));
+	put(piece(ui, paint_battery, (Box){893, 6, VC_CELL_W, VC_CELL_H}, (const int[ABOUT]){0, (int)shown_colour(ui, VC_BATTERY)}), 0, 0, 0xFFFFFFFF);
+	put(piece(ui, paint_gate, (Box){200, 70, 420, 250}, NULL), 0, 0, 0xFFFFFFFF);
+	put(piece(ui, paint_guide, (Box){90, 240, THUMB, THUMB}, (const int[ABOUT]){0, ui->choice, ui->thumb[ui->choice] != NULL}), 0, 0, 0xFFFFFFFF);
+	for (int i = PARTS - 1; i >= 0; i--)
+		if (i != ui->part && i != VC_SETTINGS && i != VC_BAR)
+			show_part(ui, i, 0);
+	show_part(ui, ui->part, 1);
+	put(piece(ui, paint_sheet, half, NULL), 0, 0, 0xFFFFFFFF);
+	put(piece(ui, paint_title, (Box){390, 374, 180, 40}, (const int[ABOUT]){ui->part}), 0, 0, 0xFFFFFFFF);
+	if (ui->part == P_GUIDE)
+		return short_pictures(ui, ms);
+	Box at = swatch_box(ui->pick[ui->part].swatch);
+	int moving = ease(&ring_x, (float)at.x, ms);
+	put(piece(ui, paint_swatches, (Box){40, 410, 880, 54}, NULL), 0, 0, 0xFFFFFFFF);
+	chosen(ui, ring_x, (float)at.y, at.w, at.w / 2);
+	for (int i = 0; i < sliders(ui); i++)
+		slider(ui, i);
+	if (!ui->on[ui->part])
+		put(piece(ui, paint_same, (Box){330, 476, 300, 40}, NULL), 0, 0, 0xFFFFFFFF);
+	return moving;
+}
+
+/* ---- the other screens ---- */
+
+static void paint_help(const Ui *ui, const int *a) {
+	(void)a;
 	int side = ui->code[0] ? qrcodegen_getSize(ui->code) : 0, dot = side ? 524 / (side + 8) : 0, all = (side + 8) * dot;
 	if (side) {
 		Box b = {SCREEN_W - all - 10, (SCREEN_H - all) / 2, all, all};
@@ -1018,11 +1302,14 @@ static void help(const Ui *ui) {
 	text(TINY, 32, 442, 0xF6E6F1, "Version " APP_VERSION);
 }
 
-static void reading(const Ui *ui) {
+static void paint_pane(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	glass((Box){24, 24, 912, 428}, 34, 206);
+}
+static void paint_log(const Ui *ui, const int *a) {
 	const Box b = {24, 24, 912, 428};
 	const char *s = ui->report;
-	glass(b, 34, 200);
-	for (int i = 0; i < ui->line && *s; i++) {
+	for (int i = 0; i < a[1] && *s; i++) {
 		const char *e = strchr(s, '\n');
 		s = e ? e + 1 : s + strlen(s);
 	}
@@ -1035,7 +1322,7 @@ static void reading(const Ui *ui) {
 	draw_within((Box){0, 0, 0, 0});
 }
 
-static void button(const Ui *ui, const Button *b) {
+static void button(const Button *b, int check) {
 	static const uint32_t INKS[] = {INK, WHITE, WHITE, INK, WHITE, WHITE};
 	uint32_t ink = INKS[b->kind];
 	const int r = b->at.h / 2;
@@ -1053,7 +1340,7 @@ static void button(const Ui *ui, const Button *b) {
 		round_box(b->at, r, 0, 0, 26);
 	else
 		round_box(b->at, r, b->kind == PINK ? ACCENT : RED, b->kind == PINK ? ACCENT : RED, 256);
-	if (b->key == K_CROSS && ui->mode == THEMED && !ui->above && in_use(ui, ui->card))
+	if (check)
 		sign = I_CHECK;
 	int x = b->at.x + (b->at.w - lead - text_width(LABEL, b->label, 99)) / 2, y = b->at.y + r;
 	if (sign >= 0)
@@ -1063,42 +1350,171 @@ static void button(const Ui *ui, const Button *b) {
 	text(LABEL, x + lead, y - 14, ink, b->label);
 }
 
-void ui_draw(Ui *ui, uint32_t *px) {
+static const Button *painting;
+static void paint_button(const Ui *ui, const int *a) {
+	(void)ui;
+	button(painting, a[6]);
+}
+static void put_button(const Ui *ui, const Button *b) {
+	int check = b->key == K_CROSS && ui->mode == THEMED && in_use(ui, ui->card);
+	int x = limit(b->at.x - 20, 0, SCREEN_W), y = limit(b->at.y - 14, 0, SCREEN_H), which = 0;
+	Box at = {x, y, limit(b->at.x + b->at.w + 20, 0, SCREEN_W) - x, limit(b->at.y + b->at.h + 26, 0, SCREEN_H) - y};
+	for (const char *s = b->label; *s; s++)
+		which = (which * 31 + *s) & 0xFFFFFF;
+	painting = b;
+	put(piece(ui, paint_button, at, (const int[ABOUT]){which + b->at.x + b->at.y * 1024, b->at.x, b->at.y, b->at.w, b->kind, (int)b->key, check}), 0, 0, 0xFFFFFFFF);
+}
+
+static int scene(const Ui *ui, int ms) {
 	Button b[BUTTONS_MOST];
-	Above above = ui->above;
-	draw_to((Canvas){px, SCREEN_W, SCREEN_H});
+	int moving = 0;
 	if (ui->mode == THEMED)
-		themes(ui, px);
+		themes(ui);
 	else if (ui->mode == EDIT)
-		edit(ui);
-	else {
-		backdrop(ui, ui->mode == HELP ? 60 : ui->mode == GRID ? 110 : 0);
-		if (ui->mode == GRID)
-			grid(ui);
-		else if (ui->mode == HELP)
-			help(ui);
-		else
-			reading(ui);
+		moving = edit(ui, ms);
+	else if (ui->mode == GRID)
+		moving = grid(ui, ms);
+	else
+		backdrop(ui, ui->mode == HELP ? 60 : 0);
+	if (ui->mode == HELP)
+		put(piece(ui, paint_help, (Box){0, 0, SCREEN_W, SCREEN_H}, (const int[ABOUT]){0, ui->reports}), 0, 0, 0xFFFFFFFF);
+	if (ui->mode == LOG) {
+		put(piece(ui, paint_pane, (Box){20, 20, 920, 436}, NULL), 0, 0, 0xFFFFFFFF);
+		put(piece(ui, paint_log, (Box){24, 24, 912, 428}, (const int[ABOUT]){0, ui->line, ui->reports}), 0, 0, 0xFFFFFFFF);
 	}
-	if (above == NOTHING || above == MENU) {
-		int n = buttons(ui, b);
-		for (int i = 0; i < n; i++)
-			if (above == NOTHING || i < n - 1)
-				button(ui, &b[i]);
+	int n = mode_buttons(ui, b);
+	for (int i = 0; i < n; i++)
+		if (ui->above != MENU || i < n - 1) /* the menu opens where its button was */
+			put_button(ui, &b[i]);
+	return moving;
+}
+
+/* ---- what is in front ---- */
+
+static void menu(void) {
+	static const Icon SIGNS[3] = {I_HELP, I_UNDO, I_BIN};
+	shadow(MENU_BOX, 34, 36, 12, 0x200518, 120);
+	glass(MENU_BOX, 34, 190);
+	for (int i = 0; i < 3; i++) {
+		uint32_t c = i == 2 ? RED : INK;
+		icon(SIGNS[i], MENU_BOX.x + 24, menu_y(i) + 13, 26, 2.4f, c);
+		text(LABEL, MENU_BOX.x + 66, menu_y(i) + 12, c, MENU_ITEMS[i]);
 	}
-	if (above == MENU)
-		menu(ui);
-	if (above == ALERT) {
+}
+static void paint_item(const Ui *ui, const int *a) {
+	(void)ui, (void)a;
+	round_box((Box){MENU_BOX.x + 10, menu_y(0), MENU_BOX.w - 20, 52}, 24, 0, 0, 20);
+}
+
+static void dim(int a) { round_box((Box){0, 0, SCREEN_W, SCREEN_H}, 0, 0x180412, 0x180412, a); }
+
+static void alert(const Ui *ui) {
+	Box b = alert_box(ui);
+	dim(70);
+	shadow(b, 40, 40, 16, 0x200518, 130);
+	glass(b, 40, 196);
+	text(HEAD, b.x + 28, b.y + 28, INK, ui->words->title);
+	paragraph(BODY, b.x + 28, b.y + 74, ALERT_IN, GREY, ui->text, 1);
+}
+
+static void in_front(const Ui *ui) {
+	Button b[BUTTONS_MOST];
+	if (ui->above == MENU)
+		menu();
+	if (ui->above == ALERT) {
 		alert(ui);
 		int n = buttons(ui, b);
 		for (int i = 0; i < n; i++)
-			button(ui, &b[i]);
+			button(&b[i], 0);
 	}
-	if (above == BUSY) {
-		Box a = {380, 236, 200, 64};
+	if (ui->above == BUSY) {
+		const Box a = {380, 236, 200, 64};
 		dim(70);
 		shadow(a, 32, 30, 10, 0x200518, 120);
 		glass(a, 32, 196);
 		middle(LABEL, 254, INK, "One moment...");
 	}
+}
+
+#define FADE 170 /* milliseconds */
+
+int ui_frame(const Ui *ui, int ms) {
+	static Layer *front, *last;
+	static struct { Mode mode; Above above; const Words *words; } was;
+	static int fade = -1; /* what is left of it; less than 0 before the first frame */
+	static float item_y;
+	int moving = 0;
+	frame++;
+	unpainted = 0;
+	if (!front)
+		front = layer_new(SCREEN_W, SCREEN_H);
+	if (!last)
+		last = layer_new(SCREEN_W, SCREEN_H);
+	int covered = ui->above != NOTHING && front && canvases();
+	if (fade < 0 || was.mode != ui->mode || was.above != ui->above || (ui->above == ALERT && was.words != ui->words)) {
+		if (fade >= 0 && last && canvases()) { /* what was there fades away */
+			gpu_read(canvas[0]);
+			layer_put(last, 0, 0, SCREEN_W, SCREEN_H, canvas[0], SCREEN_W);
+			fade = FADE;
+		} else
+			fade = 0;
+		if (was.mode != ui->mode) {
+			Box c = cell_box(ui, ui->cell);
+			seen_down = (float)ui->down;
+			seen_scroll = (float)ui->scroll;
+			frame_x = (float)c.x;
+			frame_y = (float)(c.y + ui->down);
+			ring_x = (float)swatch_box(ui->part < VC_PARTS ? ui->pick[ui->part].swatch : 0).x;
+		}
+		was.mode = ui->mode;
+		was.above = ui->above;
+		was.words = ui->words;
+		item_y = (float)(menu_y(ui->item) - menu_y(0));
+		if (covered) { /* the glass needs what is behind it */
+			gpu_start_aside();
+			scene(ui, 0);
+			gpu_end();
+			gpu_read_aside(canvas[1]);
+			for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+				canvas[1][i] |= 0xFF000000u;
+			draw_to((Canvas){canvas[1], SCREEN_W, SCREEN_H});
+			in_front(ui);
+			layer_put(front, 0, 0, SCREEN_W, SCREEN_H, canvas[1], SCREEN_W);
+		}
+		ms = 0;
+	}
+	gpu_start();
+	if (covered) {
+		const Place all = {0, 0, SCREEN_W, SCREEN_H};
+		layer_draw(front, all, all, 0xFFFFFFFF);
+		if (ui->above == MENU) {
+			moving |= ease(&item_y, (float)(menu_y(ui->item) - menu_y(0)), ms);
+			put(piece(ui, paint_item, (Box){MENU_BOX.x + 10, menu_y(0), MENU_BOX.w - 20, 52}, NULL), 0, item_y, 0xFFFFFFFF);
+		}
+	} else
+		moving |= scene(ui, ms);
+	fade = limit(fade - ms, 0, FADE);
+	if (fade && last) {
+		const Place all = {0, 0, SCREEN_W, SCREEN_H};
+		layer_draw(last, all, all, faded(fade * 255 / FADE));
+		moving = 1;
+	}
+	gpu_end();
+	return moving || unpainted;
+}
+
+int ui_idle(const Ui *ui) {
+	if (ui->above)
+		return 0;
+	for (int i = 0; ui->mode == THEMED && i < cards(ui); i++)
+		if (!is_kept(ui, i))
+			return card_layer(ui, i) != NULL;
+	/* then the largest pieces of the next screen */
+	static const struct { Paint paint; Box at; } NEXT[] = {
+		{paint_light, {0, 40, SCREEN_W, SCREEN_H - 40}}, {paint_sheet, {0, 330, SCREEN_W, SCREEN_H - 330}},
+		{paint_swatches, {40, 410, 880, 54}}, {paint_gate, {200, 70, 420, 250}}, {paint_bar, {0, 0, 892, 40}}};
+	painted = 0;
+	for (unsigned i = 0; i < sizeof(NEXT) / sizeof(NEXT[0]) && !painted; i++)
+		piece(ui, NEXT[i].paint, NEXT[i].at, NULL);
+	return painted;
 }

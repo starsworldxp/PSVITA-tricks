@@ -43,32 +43,6 @@ void fill(Box b, uint32_t rgb) {
 			to.px[y * to.w + x] = c;
 }
 
-void blend(Canvas dst, const uint32_t *a, const uint32_t *b, int t) {
-	for (int i = 0; i < dst.w * dst.h; i++)
-		dst.px[i] = over(a[i], b[i], (uint32_t)t);
-}
-
-void wash(const uint32_t small[WASH_H][WASH_W]) {
-	enum { CELL = 32 };
-	for (int y = 0; y < to.h; y++) {
-		const uint32_t *a = small[y / CELL], *b = small[y / CELL + 1];
-		uint32_t *row = to.px + y * to.w;
-		int t = y % CELL;
-		for (int i = 0; i < WASH_W - 1; i++, row += CELL) {
-			int c[3], d[3];
-			for (int k = 0; k < 3; k++) {
-				int s = 8 * k, p = (int)(a[i] >> s & 0xFF) * (CELL - t) + (int)(b[i] >> s & 0xFF) * t;
-				int q = (int)(a[i + 1] >> s & 0xFF) * (CELL - t) + (int)(b[i + 1] >> s & 0xFF) * t;
-				c[k] = p * 128 + 2048, d[k] = (q - p) * 4; /* 4096 times the colour */
-			}
-			for (int k = 0; k < CELL; k++) {
-				row[k] = 0xFF000000u | (uint32_t)(c[0] >> 12) << 16 | (uint32_t)(c[1] >> 12) << 8 | (uint32_t)(c[2] >> 12);
-				c[0] += d[0], c[1] += d[1], c[2] += d[2];
-			}
-		}
-	}
-}
-
 /* How far the middle of a dot is outside the box (less than 0: inside). */
 static float outside(Box b, int r, int x, int y) {
 	float dx = fabsf((float)x + 0.5f - (float)b.x - (float)b.w / 2) - (float)b.w / 2 + (float)r;
