@@ -34,6 +34,7 @@ int taiReloadConfig(void); /* in the library, but not in its header */
 #define REPORT_COPY OWN_DIR "/log.txt" /* in a folder, as VitaShell lists those before files */
 #define THUMBS OWN_DIR "/thumbs" /* the pictures, small, so that they needn't be opened again: some 10 KB each */
 #define LISTS VC_DIR "/pictures.cfg" /* favourites and the last ones used */
+#define FOUND_MOST (PICTURES - 60) /* leaves room for the saved, kept, favourite and last used ones that are no longer among them */
 #define KEPT VC_DIR "/kept" /* a copy of each picture that was saved, in case the photo goes */
 #define REPORT_SPARE VC_DIR "/report.txt"
 
@@ -186,8 +187,8 @@ static void find_pictures(const char *dir, int depth) {
 		} else if (ends_with(path, ".png") || ends_with(path, ".jpg") || ends_with(path, ".jpeg")) {
 			uint64_t when = when_of(&e.d_stat.st_mtime);
 			struct Found *f = &found[ui.files];
-			if (ui.files == PICTURES) {
-				for (int i = 0; i < PICTURES; i++)
+			if (ui.files == FOUND_MOST) {
+				for (int i = 0; i < FOUND_MOST; i++)
 					oldest = found[i].when < found[oldest].when ? i : oldest;
 				f = &found[oldest];
 				if (f->when >= when)
@@ -215,7 +216,7 @@ static void list_pictures(void) {
 		strcpy(ui.file[i], found[i].path);
 }
 
-/* A picture for the guide, side by side pixels; NULL if it can't be used. */
+/* Where our copy of a picture is, by the name of the original. */
 static void kept_path(const char *file, char *to, size_t size) {
 	uint64_t h = 14695981039346656037ull;
 	for (const char *s = file; *s; s++)
@@ -223,6 +224,7 @@ static void kept_path(const char *file, char *to, size_t size) {
 	snprintf(to, size, KEPT "/%08x%08x.png", (unsigned)(h >> 32), (unsigned)h);
 }
 
+/* A picture for the guide, side by side pixels; NULL if it can't be used. */
 static unsigned char *open_choice(int c, int *w, int *h) {
 	int len = 0;
 	if (c < CHOICE_OURS || c >= CHOICE_FILE + ui.files)
@@ -817,7 +819,6 @@ static void list_times(char *to, size_t size) {
 			at += (size_t)snprintf(to + at, size - at, " %s %d/%d", NAMES[i], (int)(took[i].n * 1000000ull / took[i].all), (int)(took[i].work / 1000 / (unsigned)took[i].n));
 }
 
-/* Everything, as a file and to read, and the ends of the logs as a code for one photo. */
 /* What was saved for the guide: none, ours, a photo, or our copy of one that has gone. */
 static const char *saved_picture(void) {
 	int c = ui.saved.choice;
@@ -826,6 +827,7 @@ static const char *saved_picture(void) {
 	return exists(ui.file[c - CHOICE_FILE]) ? "photo" : "copy";
 }
 
+/* Everything, as a file and to read, and the ends of the logs as a code for one photo. */
 static void report(void) {
 	static const char *const LOGS[] = {VC_LOG_HOME, VC_LOG_BEFORE, VC_LOG};
 	static const char *const TITLES[] = {"home screen", "home screen, the start before", "Settings"};
@@ -948,7 +950,6 @@ static void act(Action a) {
 		ui.choice = ui.saved.choice;
 }
 
-/* "key=value" on a line of its own */
 /* The choice for a file by name: listed, or not but still there or with a copy of ours. */
 static int find_file(const char *v, size_t len) {
 	for (int i = 0; i < ui.files; i++)
@@ -985,6 +986,7 @@ static void keep_copies(void) {
 	}
 }
 
+/* "key=value" on a line of its own */
 static int choice_from(const char *cfg, const char *key) {
 	size_t n = strlen(key);
 	for (const char *s = cfg; s; s = strchr(s, '\n')) {

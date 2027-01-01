@@ -29,7 +29,7 @@ static const Words
 	ALREADY_ORIGINAL = {.title = "Nothing to change",
 		.text = "Your Vita already has its original colours."},
 	ASK_REMOVE = {.title = "Remove Vita Colours?",
-		.text = "Your Vita goes back to its original look. Your own pictures and your other plugins stay.",
+		.text = "Your Vita goes back to its original look. Your photos and other plugins stay. Themes you kept are deleted.",
 		.ok = "Remove", .ok_does = DO_RESTORE, .other = "Cancel"},
 	REMOVED = {.title = "Removed",
 		.text = "Restart your Vita to finish. After that you can delete this app."},
