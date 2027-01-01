@@ -38,7 +38,8 @@ static void shot(const char *name) {
 }
 
 static void own_pictures(void) {
-	static const char *const FILES[OURS] = {"star", "heart", "planet", "sparkles"};
+	static const char *const FILES[OURS] = {"star", "heart", "heart-left", "heart-pair", "heart-ring",
+		"heart-chrome", "heart-sticker", "planet", "sparkles"};
 	static unsigned char file[200000];
 	for (int i = 0; i < OURS; i++) {
 		char path[64];
@@ -246,7 +247,8 @@ int main(int argc, char **argv) {
 	ui.files = 1000;
 	for (int i = CHOICE_FILE + 1; i < CHOICE_FILE + 40; i++)
 		ui.thumb[i] = ui.thumb[CHOICE_OURS];
-	assert(tap(50 + (OURS + 1) * 104 + 40, 460) == DO_NOTHING && ui.mode == GRID && ui.cell == 0);
+	ui.scroll = 0; /* See all is second in the row */
+	assert(tap(50 + 1 * 104 + 40, 460) == DO_NOTHING && ui.mode == GRID && ui.cell == 0);
 	assert(ui_wants(&ui) < 0);
 	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* a damaged one isn't taken */
 	ui_key(&ui, K_CROSS);
@@ -321,6 +323,8 @@ int main(int argc, char **argv) {
 	drag(100, 460, 950, 460);
 	drag(100, 460, 950, 460);
 	drag(100, 460, 950, 460);
+	for (int i = 0; i < 4; i++)
+		drag(100, 460, 950, 460);
 	assert(ui.scroll == 0);
 	ui.broken[ui.choice] = 1;
 	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* nor saved */

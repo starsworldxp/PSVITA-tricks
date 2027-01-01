@@ -18,6 +18,10 @@ _Give your PS Vita's home screen new colors, from an app on the Vita itself!_
 - **Remove Vita Colors** in the app's menu puts everything back.
 
 <div align="center">
+<img src="docs/collage.png" width="100%" alt="The nine pictures that come with the app, each on a different color">
+</div>
+
+<div align="center">
 <img src="docs/themes.png" width="49%" alt="Choosing a theme">
 <img src="docs/customise.png" width="49%" alt="Choosing your own colors">
 </div>
@@ -68,7 +72,7 @@ Press **Customize** on any theme:
 | **Clock** | The time, battery percentage, Wi-Fi and Bluetooth |
 | **Top bar** | The strip behind the clock |
 | **Battery** | The filling of the battery icon |
-| **Picture** | The picture beside User's Guide. Use your own, or the app's star, heart, planet or sparkles |
+| **Picture** | The picture beside User's Guide. Use your own, or one of nine that come with the app: a star, six hearts, a planet and sparkles |
 
 ## Shuffle
 

@@ -35,6 +35,11 @@ vita_create_vpk(VitaColors.vpk VCOL00001 eboot.bin
   FILE ${CMAKE_BINARY_DIR}/vitacolours.suprx vitacolours.suprx
   FILE app/art/star.png ours.png
   FILE app/art/heart.png heart.png
+  FILE app/art/heart-left.png heart-left.png
+  FILE app/art/heart-pair.png heart-pair.png
+  FILE app/art/heart-ring.png heart-ring.png
+  FILE app/art/heart-chrome.png heart-chrome.png
+  FILE app/art/heart-sticker.png heart-sticker.png
   FILE app/art/planet.png planet.png
   FILE app/art/sparkles.png sparkles.png
   FILE LICENSE LICENSE.txt

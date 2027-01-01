@@ -22,4 +22,9 @@ with sync_playwright() as p:
         colours = shot.quantize(256, Image.MEDIANCUT, kmeans=3)
         shot.quantize(palette=colours, dither=Image.FLOYDSTEINBERG).save(root / to, optimize=True)
         page.close()
+    # The pictures that come with the app, clear around them.
+    page = browser.new_page(viewport={"width": 160, "height": 160})
+    for name in ("star", "heart", "heart-left", "heart-pair", "heart-ring", "heart-chrome", "heart-sticker", "planet", "sparkles"):
+        page.goto((root / "app/art" / (name + ".svg")).as_uri())
+        page.screenshot(path=str(root / "app/art" / (name + ".png")), omit_background=True)
     browser.close()

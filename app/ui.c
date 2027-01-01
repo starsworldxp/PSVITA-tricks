@@ -238,15 +238,15 @@ static const Box SHEET = {24, 370, 912, 156};
 static Box swatch_box(int i) { return (Box){50 + i * (860 - SWATCH_SIZE) / (SWATCHES - 1), 416, SWATCH_SIZE, SWATCH_SIZE}; }
 #define TILE 88
 #define TILE_STEP 104
-/* The short row of pictures: Sony's, ours, the way to all of them, favourites, then the last ones used. */
+/* The short row of pictures: Sony's, the way to all of theirs, ours, favourites, then the last ones used. */
 #define ALL (-1)
 static int short_row(const Ui *ui, int *list) {
 	int n = 0, hearts = 0;
 	list[n++] = CHOICE_SONY;
-	for (int c = CHOICE_OURS; c < CHOICE_FILE; c++)
-		list[n++] = c;
 	if (ui->files)
 		list[n++] = ALL;
+	for (int c = CHOICE_OURS; c < CHOICE_FILE; c++)
+		list[n++] = c;
 	for (int i = 0; i < ui->files && hearts < SHORTCUTS; i++)
 		if (ui->favourite[i]) {
 			list[n++] = CHOICE_FILE + i;
