@@ -1,12 +1,12 @@
 # PSVITA-tricks: Vita Colours
 
-An app for a hacked PS Vita that recolours the **Settings** app, the **clock and small icons**, the **bar** at the top
-and the **battery**. Made for firmware 3.74.
+An app for a hacked PS Vita that recolours the **Settings** app and its page on the home screen, the **clock and small
+icons**, the **bar** at the top and the **battery**, and swaps the picture beside **User's Guide** for one of your own.
+Made for firmware 3.74.
 
-**Status: version 0.7, not yet tried on a real Vita.** Don't use 0.4, 0.5 or 0.6: they crash. They put hooks into a
-library that all apps share, so other apps could jump into code that wasn't there. That is the likely cause of the
-crashes, not a proven one. 0.7 no longer does it. Settings' page on the home screen and the User's Guide picture
-needed those hooks, so they are gone. On a real Vita (3.74), 0.5 did colour Settings, the clock, icons and battery.
+**Status: version 0.8, not yet tried on a real Vita.** Don't use 0.4, 0.5 or 0.6: they put hooks into a library that all
+apps share, which is the likely cause of their crashes. 0.7 stopped doing that and had to drop Settings' page. 0.8 brings
+the page back by changing only objects in the home screen's own memory. If they aren't as expected, the page stays green.
 
 ## Install or update
 
@@ -23,11 +23,17 @@ needed those hooks, so they are gone. On a real Vita (3.74), 0.5 did colour Sett
    about every 12 seconds. Each is switched off on the card before it starts.
 2. Open Vita Colours. It asks whether to keep the parts that came through. They come back after a restart
    unless you turn them off.
+3. For Settings' page, the app then asks you to open that page once on the home screen. Peel it away first if it was open.
 
 If the home screen freezes, hold power for 30 seconds, turn it on and run the hack again. The part that froze is off, and
 nothing else new is tried until you press **X** in the app again. Turning the Vita off during the test counts as a freeze too.
 To try such a part once more, use **Undo all** and set it up again. Don't take screenshots while parts are being tried. If two starts in a row don't last half a minute, everything
 on the home screen stays off.
+
+## Your own pictures
+
+Save a PNG or JPEG in the Vita's browser, or copy it to `ux0:data/VitaColours`. Anything in the Vita's photos counts too.
+It then appears under **Guide icon** in the app, after ours. It can be up to 4096 pixels wide and high.
 
 ## Undo
 
@@ -50,7 +56,8 @@ The whole log is also a file, `ux0:data/VitaColours/log.txt`, made anew each tim
 
 ## What it changes
 
-- No Sony system file (`vs0:`, `os0:` and so on) is written to.
+- No Sony system file (`vs0:`, `os0:` and so on) is written to. Settings' pictures are only read; the recoloured ones
+  are copies in `ur0:data/vitacolours`.
 - It adds `ur0:tai/vitacolours.suprx`, the folder `ur0:data/vitacolours`, and that plugin's line under `*NPXS10015` and
   `*NPXS10016` (Settings) in taiHEN's `config.txt`, the list of plugins. With anything on the home screen, also under
   `*main`. "Undo all" removes the plugin, its lines and the saved choices. It leaves the backup and the logs.
@@ -62,4 +69,5 @@ How Sony's interface works comes from [ScePaf-RE](https://github.com/GrapheneCt/
 [Engram](https://github.com/chazzarchibald-ops/engram-vita), [psp2](https://github.com/shoui520/psp2),
 [VitaForge](https://github.com/josephinoo/vitaForge) and
 [Start Screen Plus](https://github.com/rodingley/startscreenplus_vita); no code was copied from them. Built with
-[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). The code is made with [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator).
+[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). Pictures are
+read and written with [stb](https://github.com/nothings/stb). The code is made with [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator).

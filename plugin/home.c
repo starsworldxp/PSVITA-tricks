@@ -1,6 +1,6 @@
 /*
  * Vita Colours in the home screen (SceShell): the status bar's text and icons,
- * its background, and the battery.
+ * its background, the battery, and the pictures on Settings' page.
  *
  * Version 0.2 froze a real Vita here; 0.3 did only the icons and worked. So:
  * - the home screen is left alone for its first 15 seconds;
@@ -17,6 +17,8 @@
  * were learned from shoui520/psp2.
  */
 #include "paf.h"
+
+#include <psp2/io/dirent.h>
 
 #include <psp2/kernel/processmgr.h>
 
@@ -59,7 +61,7 @@ static int state_write(const char *path, char c) {
 	return ok && state_read(path) == c;
 }
 
-static const char *const PART[HP_COUNT] = {"icons", "bar", "battery"};
+static const char *const PART[HP_COUNT] = {"icons", "bar", "battery", "copy", "page"};
 static char want[HP_COUNT];           /* the states, as last read */
 static volatile int on[HP_COUNT];     /* the parts running now */
 
@@ -268,9 +270,173 @@ static void paint_bar(void) {
 	}
 }
 
-enum { H_TEXTURE, H_SYSMODULE, H_COUNT };
+enum { H_TEXTURE, H_SYSMODULE, H_MANAGER, H_MANAGER2, H_COUNT };
 static tai_hook_ref_t refs[H_COUNT];
-static SceUID uids[H_COUNT] = {-1, -1};
+static SceUID uids[H_COUNT] = {-1, -1, -1, -1};
+
+/* ---- the pictures on Settings' page: loaded from our copies ---- */
+
+/*
+ * Each page loads its pictures through a CacheManager, an object the home screen makes
+ * for itself when it starts, and there through the virtual function CreateCache. Those
+ * objects get a function table of ours, the same but for that function, which puts
+ * another path in. So nothing outside the home screen's own memory changes.
+ * If anything isn't as expected, the objects are left as they are and the page is Sony's.
+ */
+#define LIB_MISC 0x3D643CE8
+#define VT_SLOTS 8
+typedef struct { const char *s; uint32_t n, pad; } PafString;
+typedef int (*CreateCacheFn)(void *, const PafString *, void *, const void *, void *, void *);
+static CreateCacheFn create_real;
+static uintptr_t own_table[2 + VT_SLOTS]; /* from two words before the first function */
+static const uintptr_t *sony_table;
+static int managers;
+static volatile int page_new, page_hit; /* not yet come through; a copy has been loaded */
+static SceInt64 page_hit_at;
+
+/* Our copy of a picture on Settings' page, in buf; 0 for everything else. */
+static int ours(const PafString *path, char *buf, int size) {
+	static int logged;
+	SceIoStat st;
+	if (!on[HP_PAGE] || !path || !path->s || path->n > 255 || !sceClibStrstr(path->s, "NPXS10015/") || !sceClibStrstr(path->s, "livearea/contents/"))
+		return 0;
+	const char *name = sceClibStrrchr(path->s, '/') + 1;
+	if (!name[0])
+		return 0;
+	sceClibSnprintf(buf, size, "%s/%s", VC_LIVE, name);
+	sceClibMemset(&st, 0, sizeof(st));
+	int there = sceIoGetstat(buf, &st) >= 0 && st.st_size > 0;
+	if (logged++ < 16)
+		log_line("page: %s %s", name, there ? "ours" : "Sony's");
+	if (there && page_new && !page_hit) {
+		page_hit = 1;
+		page_hit_at = sceKernelGetSystemTimeWide();
+		if (!state_write(VC_HOME_FILES[HP_PAGE], VC_OFF)) {
+			on[HP_PAGE] = 0;
+			return 0;
+		}
+	}
+	return there;
+}
+
+static int create_cache(void *self, const PafString *path, void *out, const void *option, void *io, void *decode) {
+	char buf[160]; /* ScePaf keeps a copy */
+	PafString s = {buf, 0, 0};
+	if (ours(path, buf, sizeof(buf))) {
+		while (buf[s.n])
+			s.n++;
+		path = &s;
+	}
+	return create_real(self, path, out, option, io, decode);
+}
+
+static void take_over(void *manager) {
+	const uintptr_t **table = manager;
+	if (!create_real || !manager)
+		return;
+	if (!sony_table) {
+		int slot = -1;
+		for (int i = 0; i < 4; i++) /* the third, on 3.65 */
+			if ((((*table)[i] ^ (uintptr_t)create_real) & ~1u) == 0)
+				slot = i;
+		if (slot < 0) {
+			log_line("page: picture loaders are different here");
+			create_real = NULL;
+			return;
+		}
+		sceClibMemcpy(own_table, *table - 2, sizeof(own_table));
+		own_table[2 + slot] = (uintptr_t)create_cache;
+		sony_table = *table;
+	}
+	if (*table != sony_table)
+		return;
+	*table = own_table + 2;
+	managers++;
+}
+
+/* CacheManager's constructor, as the home screen calls it. */
+static void *manager_hook(void *self, const void *param) {
+	void *r = TAI_CONTINUE(void *, ready(&refs[H_MANAGER]), self, param);
+	take_over(self);
+	return r;
+}
+static void *manager2_hook(void *self, const void *param) {
+	void *r = TAI_CONTINUE(void *, ready(&refs[H_MANAGER2]), self, param);
+	take_over(self);
+	return r;
+}
+
+static void page_ready(void) {
+	uintptr_t fn = 0;
+	int rc = taiGetModuleExportFunc("ScePaf", LIB_MISC, 0x0B594581, &fn);
+	if (rc < 0 || !fn) {
+		log_line("page: no picture loader (0x%08X)", (unsigned)rc);
+		return;
+	}
+	create_real = (CreateCacheFn)fn;
+	uids[H_MANAGER] = taiHookFunctionImport(&refs[H_MANAGER], "SceShell", LIB_MISC, 0x29644C6E, manager_hook);
+	uids[H_MANAGER2] = taiHookFunctionImport(&refs[H_MANAGER2], "SceShell", LIB_MISC, 0x717BE37A, manager2_hook);
+	log_line("page: hooks %08X %08X", (unsigned)uids[H_MANAGER], (unsigned)uids[H_MANAGER2]);
+}
+
+/* ---- copying Sony's pictures, which the app may not read, a little at a time ---- */
+
+/* 1 when finished. */
+static int copy_step(void) {
+	static const char *const FROM[] = {"ur0:appmeta/NPXS10015/livearea/contents", "vs0:app/NPXS10015/sce_sys/livearea/contents"};
+	static char buf[16 * 1024];
+	static int from = -1, seen, copied;
+	static SceUID dir = -1, in = -1, out = -1;
+	char path[320];
+	if (in >= 0) {
+		int n = sceIoRead(in, buf, sizeof(buf));
+		if (n > 0 && sceIoWrite(out, buf, n) == n)
+			return 0;
+		copied += n == 0;
+		if (n)
+			log_line("  stopped, 0x%08X", (unsigned)n);
+		sceIoClose(in);
+		sceIoClose(out);
+		in = out = -1;
+		return 0;
+	}
+	if (dir < 0) {
+		if (from < 0)
+			sceIoMkdir(VC_SONY, 0777);
+		if (++from == 2) {
+			char c = (char)('0' + (copied > 9 ? 9 : copied));
+			log_line("copied %d of Sony's pictures", copied);
+			from = -1;
+			state_write(VC_SONY_DONE, c);
+			return 1;
+		}
+		dir = sceIoDopen(FROM[from]);
+		seen = 0;
+		log_line("folder %s: %08X", FROM[from], (unsigned)dir);
+		return 0;
+	}
+	SceIoDirent e;
+	sceClibMemset(&e, 0, sizeof(e));
+	if (++seen > 60 || sceIoDread(dir, &e) <= 0) {
+		sceIoDclose(dir);
+		dir = -1;
+		return 0;
+	}
+	const char *dot = sceClibStrrchr(e.d_name, '.');
+	if (!dot || sceClibStrcmp(dot, ".png") || e.d_stat.st_size > 4 * 1024 * 1024)
+		return 0;
+	sceClibSnprintf(path, sizeof(path), "%s/%s", FROM[from], e.d_name);
+	in = sceIoOpen(path, SCE_O_RDONLY, 0);
+	sceClibSnprintf(path, sizeof(path), "%s/%s", VC_SONY, e.d_name);
+	out = in >= 0 ? sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666) : -1;
+	log_line("%s %d bytes: %08X %08X", e.d_name, (int)e.d_stat.st_size, (unsigned)in, (unsigned)out);
+	if (out < 0 && in >= 0) {
+		sceIoClose(in);
+		in = -1;
+	}
+	return 0;
+}
+
 
 /* ---- one part after the other ---- */
 
@@ -292,6 +458,20 @@ static void passed(int p, char c) {
 }
 
 static void try_parts(void) {
+	static int copying;
+	if (page_new && page_hit && now - page_hit_at > TRIAL) {
+		page_new = 0;
+		passed(HP_PAGE, VC_WORKED);
+	}
+	if (trial == HP_COPY && copying) {
+		if (copy_step()) {
+			copying = 0;
+			passed(HP_COPY, VC_KEEP);
+			on[HP_COPY] = 0;
+			trial = -1;
+		}
+		return;
+	}
 	if (trial >= 0) {
 		if (now - trial_at < TRIAL)
 			return;
@@ -302,12 +482,19 @@ static void try_parts(void) {
 	for (int p = 0; p < HP_COUNT; p++) {
 		if (want[p] != VC_TRY || on[p])
 			continue;
+		if (p == HP_PAGE) { /* switched off on the card once the page is opened: until then it does nothing */
+			page_new = 1;
+			page_hit = 0;
+			start_part(p);
+			continue;
+		}
 		if (!state_write(VC_HOME_FILES[p], VC_OFF)) {
 			want[p] = VC_PAUSED;
 			continue;
 		}
 		trial = p;
 		trial_at = now;
+		copying = p == HP_COPY;
 		start_part(p);
 		return;
 	}
@@ -320,7 +507,7 @@ static void frame(void *arg) {
 	if (++frames % 15 || (now = sceKernelGetSystemTimeWide()) - began < WAIT)
 		return;
 	for (int p = 0; p < HP_COUNT; p++)
-		if ((want[p] == VC_KEEP || want[p] == VC_WORKED) && !on[p])
+		if ((want[p] == VC_KEEP || want[p] == VC_WORKED) && !on[p] && p != HP_COPY)
 			start_part(p);
 	if (frames % 60 == 0)
 		watch_choices();
@@ -331,7 +518,7 @@ static void frame(void *arg) {
 	if (!lasted) {
 		lasted = 1;
 		state_write(VC_BOOT, '0');
-		log_line("the start has lasted");
+		log_line("the start has lasted, %d picture loaders", managers);
 	}
 	try_parts();
 	/* So that after a crash the log tells roughly when it was. */
@@ -377,6 +564,7 @@ static void paf_ready(void) {
 		return;
 	uids[H_TEXTURE] = taiHookFunctionImport(&refs[H_TEXTURE], "SceShell", LIB_TOPLEVEL, NID_GET_TEXTURE, texture_hook);
 	log_line("paf ready: %08X", (unsigned)uids[H_TEXTURE]);
+	page_ready();
 }
 
 static int sysmodule_hook(int id, SceSize args, void *argp, const void *opt) {

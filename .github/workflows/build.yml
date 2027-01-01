@@ -15,13 +15,15 @@ jobs:
       TAIHEN_SHA256: 6a7d4592b983292e8b8c53c624fa800e33ff69fe06c9d267cafc33d0ded4d2a9
     steps:
       - uses: actions/checkout@v4
-      - name: Test the plugin list editor and the screens
+      - name: Test the plugin list editor, the screens and the pictures
         run: |
           mkdir -p out
-          pip install -q --break-system-packages unicorn==2.1.4 pyelftools==0.32 opencv-python-headless==5.1.0.95 zxing-cpp==3.2.3
+          pip install -q --break-system-packages pillow==12.0.0 unicorn==2.1.4 pyelftools==0.32 opencv-python-headless==5.1.0.95 zxing-cpp==3.2.3
           F="-Wall -Wextra -Werror -fsanitize=address,undefined"
           gcc $F -o out/t1 tests/test_taiconfig.c app/taiconfig.c && out/t1
-          gcc $F -o out/t2 tests/test_ui.c app/ui.c third_party/qrcodegen.c -lm && out/t2 out && python3 tests/read_code.py out
+          gcc $F -o out/t2 tests/test_ui.c app/ui.c app/picture.c third_party/qrcodegen.c -lm && out/t2 out && python3 tests/read_code.py out
+          gcc $F -O1 -o out/t3 tests/test_picture.c app/picture.c -lm
+          python3 tests/make_samples.py out && out/t3 out && python3 tests/make_samples.py out check
       - name: Get the Vita tools
         run: |
           export VITASDK="$RUNNER_TEMP/vitasdk"
