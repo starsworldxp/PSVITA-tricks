@@ -1,124 +1,222 @@
-/* Draws each screen to a .ppm in the folder given, and tries the buttons. */
+/* Draws each screen to a .ppm in the folder given, and tries the buttons and touch. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../app/draw.h"
 #include "../app/picture.h"
 #include "../app/ui.h"
 
 static uint32_t px[SCREEN_W * SCREEN_H];
 static Ui ui;
+static const char *dir = ".";
 
-static void shot(const char *dir, const char *name) {
+static void shot(const char *name) {
 	char path[256];
-	assert(ui_buttons_end(&ui) <= 928);
-	ui_draw(&ui, px, SCREEN_W);
+	ui_draw(&ui, px);
 	snprintf(path, sizeof(path), "%s/%s.ppm", dir, name);
 	FILE *f = fopen(path, "wb");
 	assert(f);
 	fprintf(f, "P6 %d %d 255\n", SCREEN_W, SCREEN_H);
-	for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+	for (int i = 0; i < SCREEN_W * SCREEN_H; i++) {
+		assert(px[i] >> 24 == 0xFF);
 		fwrite(&px[i], 1, 3, f);
+	}
 	fclose(f);
 }
 
-static void thumbs(void) {
+static void kitten(void) {
 	static unsigned char file[200000];
 	FILE *f = fopen("app/art/kitty.png", "rb");
 	assert(f);
 	int len = (int)fread(file, 1, sizeof(file), f), w, h;
 	fclose(f);
 	unsigned char *cat = picture_open(file, len, &w, &h);
-	assert(cat);
-	picture_fit(ui.thumb, THUMB, 0, 0, THUMB, THUMB, cat, w, h);
+	ui.thumb[CHOICE_OURS] = calloc(THUMB * THUMB, 4);
+	assert(cat && ui.thumb[CHOICE_OURS]);
+	picture_fit((unsigned char *)ui.thumb[CHOICE_OURS], THUMB, 0, 0, THUMB, THUMB, cat, w, h);
 	free(cat);
 }
 
-/* Every message fits its panel, with the longest names in it. */
-static void words(Ui *u) {
-	const Words *all[] = {&WELCOME, &ALL_ON, &WAIT, &NOTHING_PICKED, &SAVED_RESTART, &SAVED_LIVE, &SAVED_ORIGINAL, &SAVED_PAGE, &OPEN_PAGE, &KEPT,
-	                      &STILL_TRYING, &TURNED_OFF, &REMOVED, &CAME_THROUGH, &UPDATED, &SOME_FROZE, &FROZE, &BOOT_FAILED, &SETTINGS_FAILED,
-	                      &BAD_PICTURE, &SOME_PICTURES, &NO_PLUGIN, &NO_SPACE, &NO_LIST, &NOT_REMOVED, &PART_LEFT};
+static Action tap(int x, int y) {
+	assert(ui_touch(&ui, DOWN, x, y) == DO_NOTHING);
+	return ui_touch(&ui, UP, x + 3, y - 2);
+}
+
+static void drag(int x, int y, int to_x, int to_y) {
+	ui_touch(&ui, DOWN, x, y);
+	ui_touch(&ui, MOVE, (x + to_x) / 2, (y + to_y) / 2);
+	ui_touch(&ui, MOVE, to_x, to_y);
+	assert(ui_touch(&ui, UP, to_x, to_y) == DO_NOTHING);
+}
+
+/* Every message fits, with the longest names in it, and so do the words on its buttons. */
+static void words(void) {
+	const Words *all[] = {&SAVED_RESTART, &SAVED_RESTART_OPEN, &SAVED_LIVE, &SAVED_ORIGINAL, &OPEN_PAGE, &STILL_TRYING, &ALREADY_ORIGINAL,
+	                      &ASK_REMOVE, &REMOVED, &PART_LEFT, &UPDATED, &FROZE, &BOOT_FAILED, &SETTINGS_FAILED, &BAD_PICTURE, &SOME_PICTURES,
+	                      &NO_PLUGIN, &NO_SPACE, &NO_LIST, &NOT_REMOVED};
 	for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
-		int n = snprintf(u->message, sizeof(u->message), all[i]->text, "Clock & icons, Top bar, Battery, Settings page");
-		int want = 1;
-		for (const char *s = u->message; *s; s++)
-			want += *s == '\n';
-		if (n >= (int)sizeof(u->message) || want > 4 || ui_lines(u->message) != want) {
-			printf("doesn't fit: %s\n", u->message);
-			exit(1);
-		}
+		const Words *w = all[i];
+		ui_say(&ui, w, "Clock, Top bar, Battery, Settings page");
+		assert(strlen(ui.text) < sizeof(ui.text) - 1 && ui_alert_lines(&ui) <= 7);
+		assert(text_width(HEAD, w->title, 99) <= 384);
+		assert(!w->ok || text_width(LABEL, w->ok, 99) <= 130);
+		assert(!w->other || text_width(LABEL, w->other, 99) <= 130);
+		ui_draw(&ui, px);
+		ui.above = NOTHING;
 	}
 }
 
+static void settle(void) {
+	int n = 0;
+	while (ui_tick(&ui, 16))
+		assert(++n < 200);
+	assert(ui.pos == ui.card * 256);
+}
+
 int main(int argc, char **argv) {
-	const char *dir = argc > 1 ? argv[1] : ".";
+	dir = argc > 1 ? argv[1] : dir;
 	ui_init(&ui);
-	words(&ui);
-	strcpy(ui.message, WELCOME.text);
-	assert(!ui_changed(&ui));
-	shot(dir, "first");
-	for (int i = 0; i < 40; i++) /* never off the palette */
-		ui_key(&ui, (Key[]){K_UP, K_LEFT, K_DOWN, K_RIGHT}[i / 10]);
-	assert(ui.at == PALETTE_N - 1 && ui.on[VC_SETTINGS] && !ui.on[VC_ICONS]);
-	assert(ui_touch(&ui, 440 + 60 + 5, 178 + 5) == DO_NOTHING && ui.at == 1);
-	assert(ui_changed(&ui));
-	ui_saved(&ui);
-	assert(!ui_changed(&ui));
-	uint32_t was = ui.colour[VC_SETTINGS];
-	assert(ui_key(&ui, K_CROSS) == DO_SAVE);
-	ui_key(&ui, K_R); /* each part has its own colour */
-	ui_key(&ui, K_DOWN);
-	assert(ui.part == VC_ICONS && ui.on[VC_ICONS] && ui.colour[VC_SETTINGS] == was);
-	ui_key(&ui, K_CIRCLE);
-	assert(!ui.on[VC_ICONS]);
-	ui_key(&ui, K_L);
-	ui_key(&ui, K_L); /* round to the last */
-	assert(ui.part == P_GUIDE);
-	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == MAIN); /* no colour to tune */
-	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
-	strcpy(ui.file[1], "nofolder.jpg");
-	ui.files = 2;
-	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice == CHOICE_FILE + 1);
-	assert(ui_key(&ui, K_RIGHT) == DO_PICTURE && ui.choice == CHOICE_SONY);
-	assert(ui_touch(&ui, 440 + 430, 200) == DO_PICTURE && ui.choice == CHOICE_OURS);
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.on[VC_BAR]);
-	thumbs();
-	shot(dir, "guide");
-	ui.choice = CHOICE_FILE;
-	ui.bad = 1;
-	snprintf(ui.message, sizeof(ui.message), "%s", BAD_PICTURE.text);
-	ui.mood = PROBLEM;
-	shot(dir, "badfile");
-	assert(ui_key(&ui, K_SELECT) == DO_LOOK && ui.choice == CHOICE_FILE); /* keeps someone's own */
-	assert(ui_key(&ui, K_CIRCLE) == DO_PICTURE && ui.choice == CHOICE_SONY);
-	assert(ui_touch(&ui, 40, 70) == DO_NOTHING && ui.part == VC_SETTINGS);
-	snprintf(ui.message, sizeof(ui.message), "%s", SAVED_RESTART.text);
-	ui.mood = GOOD_NEWS;
+	ui.choice = ui.saved.choice = CHOICE_OURS;
+	assert(ui_wants(&ui) == CHOICE_OURS);
+	kitten();
+	assert(ui_wants(&ui) < 0);
+	words();
+	for (int i = 0; ui_idle(&ui); i++)
+		assert(i <= THEMES);
+	shot("themes");
+
+	/* the row of themes: never past its ends, by button and by finger */
+	for (int i = 0; i < 20; i++) {
+		ui_key(&ui, K_RIGHT);
+		ui_tick(&ui, 16);
+		ui_draw(&ui, px);
+	}
+	assert(ui.card == THEMES - 1);
+	settle();
+	for (int i = 0; i < 20; i++)
+		ui_key(&ui, K_L);
+	assert(ui.card == 0);
+	drag(700, 200, 300, 210);
+	assert(ui.card == 1);
+	drag(300, 200, 700, 210);
+	assert(tap(900, 200) == DO_NOTHING && ui.card == 1);
+	assert(tap(60, 200) == DO_NOTHING && ui.card == 0);
+	ui_key(&ui, K_LEFT);
+	settle();
+
+	/* using one */
+	assert(ui_key(&ui, K_CROSS) == DO_SAVE && ui.on[VC_BAR]);
 	ui.installed = 1;
-	shot(dir, "main");
+	ui_key(&ui, K_RIGHT);
+	ui_saved(&ui);
+	assert(ui.card == 0 && ui.pos == 0);
+	ui.above = BUSY;
+	assert(ui_key(&ui, K_CROSS) == DO_NOTHING);
+	shot("busy");
+	ui_say(&ui, &SAVED_RESTART, "");
+	shot("saved");
+	assert(ui_key(&ui, K_L) == DO_NOTHING && ui.above == ALERT && ui.card == 0);
+	assert(tap(20, 20) == DO_NOTHING && ui.above == ALERT);
+	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && ui.above == NOTHING);
+
+	/* one's own colours */
+	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == EDIT && ui.part == VC_SETTINGS);
+	uint32_t was = ui.colour[VC_SETTINGS];
+	assert(was == ui.saved.look.colour[VC_SETTINGS]); /* opening it changes nothing */
+	for (int i = 0; i < 20; i++)
+		ui_key(&ui, K_LEFT);
+	assert(!ui.on[VC_SETTINGS]); /* the first is Sony's own */
+	shot("original");
+	ui_key(&ui, K_DOWN);
+	assert(ui.row == 0); /* which has no shades */
+	for (int i = 0; i < 20; i++)
+		ui_key(&ui, K_RIGHT);
+	assert(ui.on[VC_SETTINGS] && ui.pick[VC_SETTINGS].swatch == SWATCHES - 1);
+	ui_key(&ui, K_DOWN);
+	for (int i = 0; i < 80; i++)
+		ui_key(&ui, K_LEFT);
+	assert(ui.pick[VC_SETTINGS].hue == 0);
+	ui_key(&ui, K_RIGHT);
+	assert(ui.pick[VC_SETTINGS].hue > 0);
+	ui_key(&ui, K_LEFT);
+	assert(ui.pick[VC_SETTINGS].hue == 0);
+	drag(500, 493, 940, 493);
+	assert(ui.pick[VC_SETTINGS].shade == 100 && ui.slider < 0);
+	shot("own");
+	assert(tap(806, 20) == DO_NOTHING && ui.part == VC_ICONS);
+	assert(tap(915, 20) == DO_NOTHING && ui.part == VC_BATTERY);
+	assert(tap(300, 20) == DO_NOTHING && ui.part == VC_BAR);
+	assert(tap(700, 300) == DO_NOTHING && ui.part == VC_SETTINGS);
+	assert(tap(598, 397) == DO_NOTHING && ui.part == VC_ICONS);
+	assert(tap(50 + 68 + 21, 437) == DO_NOTHING && ui.colour[VC_ICONS] == 0xFF4D57);
+	ui_key(&ui, K_R);
+	shot("customise");
+
+	/* cancelled: as it was */
+	assert(tap(90, 82) == DO_NOTHING && ui.mode == THEMED && ui.colour[VC_SETTINGS] == was);
 	ui_key(&ui, K_SQUARE);
+
+	/* pictures */
+	assert(tap(200, 290) == DO_NOTHING && ui.part == P_GUIDE);
+	strcpy(ui.file[0], "ux0:picture/SCREENSHOT/a_really_long_name_of_a_picture_file.png");
+	ui.files = 30;
+	ui.broken[CHOICE_FILE] = 1;
+	assert(ui_wants(&ui) == CHOICE_FILE + 1);
+	assert(ui_key(&ui, K_LEFT) == DO_PICTURE && ui.choice == CHOICE_SONY);
+	assert(ui_key(&ui, K_LEFT) == DO_NOTHING);
+	assert(tap(50 + 2 * 104 + 40, 460) == DO_PICTURE && ui.choice == CHOICE_FILE);
+	shot("picture");
+	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, BAD_PICTURE.title)); /* a damaged one isn't saved */
+	ui_key(&ui, K_CROSS);
 	for (int i = 0; i < 60; i++)
 		ui_key(&ui, K_RIGHT);
-	assert(ui.mode == TUNE && ui.colour[0] >> 16 == 0xFF);
-	assert(ui_touch(&ui, 480, 250) == DO_NOTHING && !(ui.colour[0] & 0xFF00));
-	shot(dir, "tune");
+	assert(ui.choice == CHOICE_FILE + 29 && ui.scroll == 32 * 104 - 16 - 860);
+	drag(300, 460, 900, 460);
+	assert(ui.choice == CHOICE_FILE + 29 && ui.scroll == 32 * 104 - 16 - 860 - 600);
+	drag(100, 460, 950, 460);
+	drag(100, 460, 950, 460);
+	drag(100, 460, 950, 460);
+	drag(100, 460, 950, 460);
+	assert(ui.scroll == 0);
+	ui.files = 0;
+	ui.choice = CHOICE_OURS;
+
+	/* their own, saved, comes first */
+	ui_key(&ui, K_L);
+	ui_key(&ui, K_LEFT);
+	assert(tap(870, 82) == DO_SAVE);
+	ui_saved(&ui);
+	assert(ui.mode == THEMED && ui.card == 0);
+	shot("yours");
+	ui_key(&ui, K_SQUARE);
+	assert(ui.colour[VC_BATTERY] == ui.saved.look.colour[VC_BATTERY]);
 	ui_key(&ui, K_CIRCLE);
-	assert(ui_touch(&ui, 700, 500) == DO_NOTHING && ui.mode == CONFIRM); /* asks first */
-	shot(dir, "confirm");
-	assert(ui_key(&ui, K_CIRCLE) == DO_NOTHING && ui.mode == MAIN);
-	ui_key(&ui, K_TRIANGLE);
+
+	/* the menu */
+	assert(ui_key(&ui, K_START) == DO_NOTHING && ui.above == MENU);
+	shot("menu");
+	assert(tap(100, 100) == DO_NOTHING && ui.above == NOTHING && ui.card == 0);
+	assert(tap(860, 490) == DO_NOTHING && ui.above == MENU);
+	assert(tap(700, 430) == DO_ORIGINAL && ui.above == NOTHING);
+	ui_key(&ui, K_START);
+	for (int i = 0; i < 5; i++)
+		ui_key(&ui, K_DOWN);
+	assert(ui_key(&ui, K_CROSS) == DO_NOTHING && !strcmp(ui.words->title, ASK_REMOVE.title)); /* asks first */
+	shot("remove");
+	assert(ui_key(&ui, K_CIRCLE) == DO_NOTHING && ui.above == NOTHING);
+	ui_say(&ui, &ASK_REMOVE, "");
 	assert(ui_key(&ui, K_CROSS) == DO_RESTORE);
-	ui.mode = ASK;
-	strcpy(ui.asked, "Clock & icons, Top bar, Battery, Settings page");
-	assert(ui_key(&ui, K_L) == DO_NOTHING && ui.mode == ASK);
-	shot(dir, "ask");
-	assert(ui_key(&ui, K_CROSS) == DO_KEEP && ui.mode == MAIN);
-	ui.mode = ASK;
-	assert(ui_key(&ui, K_CIRCLE) == DO_DROP);
-	assert(ui_key(&ui, K_START) == DO_REPORT && !ui.reading);
-	strcpy(ui.report, "Vita Colours 0.9, parts WWWK-, start 0\n== home screen\nstarting: battery\n");
+	ui_say(&ui, &FROZE, "Clock, Top bar");
+	shot("froze");
+	assert(ui_key(&ui, K_CIRCLE) == DO_RETRY);
+	ui_say(&ui, &SAVED_LIVE, "");
+	assert(ui_key(&ui, K_CIRCLE) == DO_NOTHING && ui.above == NOTHING);
+
+	/* help and the log */
+	ui_key(&ui, K_START);
+	assert(ui_key(&ui, K_CROSS) == DO_REPORT && ui.mode == HELP);
 	strcpy(ui.saved_to, "ux0:data/VitaColours/log.txt");
 	char full[CODE_TEXT + 1], over[CODE_TEXT + 40];
 	int n = 0;
@@ -126,7 +224,7 @@ int main(int argc, char **argv) {
 		n += snprintf(full + n, sizeof(full) - (size_t)n, "open bg%d.png: ours\n", n);
 	ui_code(&ui, full); /* the most there can be */
 	assert(ui.code[0]);
-	shot(dir, "code");
+	shot("code");
 	FILE *f = fopen(strcat(strcpy(over, dir), "/code.txt"), "wb");
 	assert(f && fwrite(full, 1, CODE_TEXT, f) == CODE_TEXT);
 	fclose(f);
@@ -134,14 +232,24 @@ int main(int argc, char **argv) {
 	over[sizeof(over) - 1] = 0;
 	ui_code(&ui, over); /* too much: no code, no harm */
 	assert(!ui.code[0]);
-	shot(dir, "nocode");
-	assert(ui_key(&ui, K_START) == DO_NOTHING && ui.reading);
-	for (int i = 0; i < 9; i++)
+	shot("nocode");
+	assert(ui_key(&ui, K_SQUARE) == DO_NOTHING && ui.mode == LOG);
+	strcpy(ui.report, full);
+	strcat(ui.report, "and a line that goes on for far longer than there is room for on this screen, as the lines in logs will do when a path is in them, on and on\n");
+	shot("log");
+	for (int i = 0; i < 30; i++)
 		ui_key(&ui, K_DOWN);
-	assert(ui.scroll < 6); /* not past the end */
-	shot(dir, "report");
+	shot("logend");
+	assert(ui.line > 0 && ui.line < 60); /* not past the end */
 	ui_key(&ui, K_CIRCLE);
-	assert(ui.mode == MAIN);
+	ui_key(&ui, K_CIRCLE);
+	assert(ui.mode == THEMED);
+
+	/* and taken out again: no card of their own, nothing in use */
+	memset(ui.on, 0, sizeof(ui.on));
+	ui.installed = 0;
+	ui_saved(&ui);
+	shot("first");
 	puts("all screen checks passed");
 	return 0;
 }

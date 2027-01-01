@@ -1,18 +1,22 @@
 # Vita Colours
 
-Change the colours of your hacked PS Vita's home screen, from an app on the Vita itself.
+Give your hacked PS Vita's home screen new colours, from an app on the Vita itself.
 
-![The app, with the pink theme picked](docs/app.png)
+![Choosing a theme](docs/themes.png)
 
-| You can change | What it is |
+Pick a ready-made theme, or press **Customise** and change any part on its own:
+
+![Changing the top bar](docs/customise.png)
+
+| Part | What it changes |
 | --- | --- |
-| **Settings** | The Settings app and its page on the home screen |
-| **Clock & icons** | The time, battery percentage, Wi-Fi and Bluetooth |
-| **Top bar** | The strip behind the clock |
+| **Page** | The Settings app and its page on the home screen |
+| **Clock** | The time, battery percentage, Wi-Fi and Bluetooth |
+| **Top bar** | The strip behind the clock. Dark colours suit a dark theme, light ones a light theme |
 | **Battery** | The filling of the battery icon |
-| **Guide icon** | The picture next to User's Guide on the Settings page. Use your own, or Plum the kitten |
+| **Picture** | The picture next to User's Guide on the Settings page. Use your own, or Plum the kitten |
 
-Pick from 24 colours or mix your own. Change as many or as few as you like.
+Everything works by touch or with the buttons.
 
 ## Before you install
 
@@ -26,30 +30,28 @@ Pick from 24 colours or mix your own. Change as many or as few as you like.
 
 1. Download [`VitaColours.vpk`](download/VitaColours.vpk) and copy it to your Vita.
 2. Open it in VitaShell to install it. Say yes when it asks about extended permissions.
-3. Open **Vita Colours**. Choose what to change with **L** and **R**, and pick a colour. **Select** picks a whole pink theme.
-4. Press **X** to save.
-5. Turn the Vita fully off, then on. Start your hack again if it doesn't start by itself.
-6. Wait two minutes on the home screen, and don't take screenshots yet. New colours are switched on one at a time, so that
-   if one causes trouble, only that one is turned off.
-7. Open Vita Colours again and follow what it says. It asks if you want to keep the new colours. For the Settings page,
-   it also asks you to open that page once.
+3. Open **Vita Colours**. Swipe to a theme and press **X**, or press **Square** to customise it first.
+4. Turn the Vita fully off, then on. Start your hack again if it doesn't start by itself.
+5. Leave the Vita on the home screen for two minutes. New colours are switched on one at a time, so that if one causes
+   trouble, only that one is turned off.
+6. For the Settings page, tap **Settings** on the home screen and leave its page open for 20 seconds, once.
 
-That's it. From then on your colours come back whenever your hack is running. To change a colour later, pick it and save:
-most changes show within a minute, without a restart.
+That's it. From then on your colours come back whenever your hack is running. If you change them later, most show within a
+minute, without a restart.
 
 **To update**, install the new VPK over the old one and open it. It tells you if you need to do anything else.
 
 ## Use your own picture
 
 1. Put a PNG or JPEG in `ux0:picture`, or save one in the Vita's browser.
-2. In the app, go to **Guide icon** and press **Right** until you see it.
-3. Press **X** to save.
+2. In the app, press **Customise**, tap the picture and choose yours.
+3. Press **Done**.
 
 It can be up to 4096 pixels wide and high.
 
 ## Remove it
 
-Press **Triangle** (Remove all) in the app, then **X**. Restart the Vita. After that you can delete the app.
+In the app, press **Start** for the menu and choose **Remove Vita Colours**. Restart the Vita. After that you can delete the app.
 
 Do this before you delete the app, as deleting the app alone leaves the plugin on.
 
@@ -60,13 +62,13 @@ Do this before you delete the app, as deleting the app alone leaves the plugin o
 
 **Can't get that far?** Start the Vita without plugins. Usually that means holding **L** while it starts. With
 h-encore², hold **R** while opening it to get its menu, then hold **L** while choosing **Exit** until the home screen is
-back. Then use **Remove all** in the app.
+back. Then choose **Remove Vita Colours** in the app's menu.
 
 **To remove it by hand**, delete `ur0:tai/vitacolours.suprx` in VitaShell.
 
 ## Report a problem
 
-Press **Start** in the app and take one sharp photo of the square code. It holds the log and the names of your home screen
+In the app, press **Start** for the menu, choose **Help** and take one sharp photo of the square code. It holds the log and the names of your home screen
 plugins. [Open an issue](https://github.com/starsworldxp/PSVITA-tricks/issues) with the photo, your Vita model and
 firmware, and what you did just before.
 
@@ -81,13 +83,13 @@ The full log is in `ux0:data/VitaColours/log.txt`.
   app first changed it.
 - It doesn't use the internet.
 
-Remove all takes out the plugin, its lines and your choices. It leaves the backup and the logs.
+Removing it takes out the plugin, its lines and your choices. It leaves the backup and the logs.
 
 ## For developers
 
 | Where | What |
 | --- | --- |
-| `app/` | The app. Everything it says is in `words.h` |
+| `app/` | The app. Its messages are in `words.h`, its screens in `ui.c`, the drawing in `draw.c` |
 | `plugin/main.c` | The plugin's half for the Settings app |
 | `plugin/home.c` | The plugin's half for the home screen |
 | `plugin/paf.c` | Sony's interface functions, found by ID while running |
@@ -120,5 +122,5 @@ How Sony's interface works comes from [ScePaf-RE](https://github.com/GrapheneCt/
 [Engram](https://github.com/chazzarchibald-ops/engram-vita), [psp2](https://github.com/shoui520/psp2),
 [VitaForge](https://github.com/josephinoo/vitaForge) and
 [Start Screen Plus](https://github.com/rodingley/startscreenplus_vita); no code was copied from them. Built with
-[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [DejaVu Sans](https://dejavu-fonts.github.io). Pictures are
+[VitaSDK](https://vitasdk.org) and [taiHEN](https://github.com/yifanlu/taiHEN). Letters are from [Inter](https://rsms.me/inter). Pictures are
 read and written with [stb](https://github.com/nothings/stb). The square code is made with [Nayuki's QR code generator](https://github.com/nayuki/QR-Code-generator).

@@ -10,6 +10,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
 #include <psp2/touch.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -19,6 +20,7 @@
 #include <taihen.h>
 
 #include "../shared.h"
+#include "draw.h"
 #include "picture.h"
 #include "taiconfig.h"
 #include "ui.h"
@@ -34,12 +36,6 @@ int taiReloadConfig(void); /* in the library, but not in its header */
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024; /* a big photo, opened, takes 64 and as much again while opening */
 
 static Ui ui;
-
-/* %s in the words is names. */
-static void say(const Words *w, const char *names) {
-	ui.mood = w->mood;
-	snprintf(ui.message, sizeof(ui.message), w->text, names);
-}
 
 /* ---- files ---- */
 
@@ -182,10 +178,10 @@ static void find_pictures(const char *dir, int depth) {
 	sceIoDclose(d);
 }
 
-/* The picture chosen for the guide, side by side pixels; NULL if it can't be used. */
-static unsigned char *chosen(int *w, int *h) {
-	int len = 0, c = ui.choice;
-	if (c >= CHOICE_FILE + ui.files)
+/* A picture for the guide, side by side pixels; NULL if it can't be used. */
+static unsigned char *open_choice(int c, int *w, int *h) {
+	int len = 0;
+	if (c < CHOICE_OURS || c >= CHOICE_FILE + ui.files)
 		return NULL;
 	char *file = read_upto(c == CHOICE_OURS ? "app0:kitty.png" : ui.file[c - CHOICE_FILE], &len, 24 * 1024 * 1024);
 	unsigned char *px = file ? picture_open((unsigned char *)file, len, w, h) : NULL;
@@ -193,17 +189,14 @@ static unsigned char *chosen(int *w, int *h) {
 	return px;
 }
 
-static void show_picture(void) {
+static void make_thumb(int c) {
 	int w, h;
-	ui.bad = 0;
-	memset(ui.thumb, 0, sizeof(ui.thumb));
-	if (ui.choice == CHOICE_SONY)
-		return;
-	unsigned char *px = chosen(&w, &h);
-	if (px)
-		picture_fit(ui.thumb, THUMB, 0, 0, THUMB, THUMB, px, w, h);
-	else
-		ui.bad = 1;
+	unsigned char *px = open_choice(c, &w, &h);
+	uint32_t *small = px ? calloc(THUMB * THUMB, 4) : NULL;
+	if (small)
+		picture_fit((unsigned char *)small, THUMB, 0, 0, THUMB, THUMB, px, w, h);
+	ui.thumb[c] = small;
+	ui.broken[c] = !small;
 	free(px);
 }
 
@@ -288,7 +281,7 @@ static int make_page(void) {
 	uint32_t rgb = ui.colour[VC_SETTINGS];
 	SceIoDirent e;
 	empty_folder(VC_LIVE);
-	unsigned char *guide = swap ? chosen(&gw, &gh) : NULL;
+	unsigned char *guide = swap ? open_choice(ui.choice, &gw, &gh) : NULL;
 	ok = !swap || guide;
 	sceIoMkdir(VC_LIVE, 0777);
 	SceUID d = sceIoDopen(VC_SONY);
@@ -374,7 +367,7 @@ static int set_state(const char *path, char c) {
 }
 
 /* What to show for a part; copying is nobody's business. */
-static const char *const HOME_NAMES[HP_COUNT] = {"Clock & icons", "Top bar", "Battery", NULL, "Settings page"};
+static const char *const HOME_NAMES[HP_COUNT] = {"Clock", "Top bar", "Battery", NULL, "Settings page"};
 
 static int part_wanted(int p) {
 	return p == HP_ICONS ? ui.on[VC_ICONS] : p == HP_BAR ? ui.on[VC_BAR] : p == HP_BATTERY ? ui.on[VC_BATTERY] : page_wanted();
@@ -426,15 +419,11 @@ static int write_choices(void) {
 	return write_all(VC_CONFIG, b, (int)at);
 }
 
-static void save(void) {
+static void save(int retry) {
 	int len = 0;
 	int home = ui.on[VC_ICONS] || ui.on[VC_BAR] || ui.on[VC_BATTERY] || page_wanted();
-	if (ui.bad) {
-		say(&BAD_PICTURE, "");
-		return;
-	}
 	if (!home && !ui.installed) {
-		say(&NOTHING_PICKED, "");
+		ui_say(&ui, &ALREADY_ORIGINAL, "");
 		return;
 	}
 	sceIoMkdir("ur0:data", 0777);
@@ -445,23 +434,23 @@ static void save(void) {
 	int ok = same || (ours && write_all(VC_PLUGIN, ours, len));
 	free(ours);
 	if (!ok) {
-		say(&NO_PLUGIN, "");
+		ui_say(&ui, &NO_PLUGIN, "");
 		return;
 	}
-	int bar = make_battery(), page = 1;
+	int bar = make_battery(), page = 1, copied = 1;
 	if (!page_wanted())
 		empty_folder(VC_LIVE);
-	else if (copy_sony())
+	else if ((copied = copy_sony()))
 		page = make_page();
 	/* settings.cfg last: that is what the plugin watches. */
-	if (!set_parts(!same) || !write_choices()) {
-		say(&NO_SPACE, "");
+	if (!set_parts(!same || retry) || !write_choices()) {
+		ui_say(&ui, &NO_SPACE, "");
 		return;
 	}
 	sceIoRemove(VC_GUARD); /* a fresh try */
 	int rc = change_config(home ? taiconfig_add : taiconfig_settings);
 	if (rc < 0) {
-		say(&NO_LIST, "");
+		ui_say(&ui, &NO_LIST, "");
 		return;
 	}
 	ui.installed = 1;
@@ -469,21 +458,21 @@ static void save(void) {
 	/* Every time: the list may have been changed but not read again last time. */
 	int reloaded = taiReloadConfig() >= 0;
 	if (!page || !bar)
-		say(&SOME_PICTURES, "");
+		ui_say(&ui, &SOME_PICTURES, "");
 	else if (!home)
-		say(&SAVED_ORIGINAL, "");
+		ui_say(&ui, &SAVED_ORIGINAL, "");
 	else if (!same || rc > 0 || !reloaded)
-		say(&SAVED_RESTART, "");
+		ui_say(&ui, copied ? &SAVED_RESTART : &SAVED_RESTART_OPEN, "");
 	else if (get_state(VC_HOME_FILES[HP_PAGE]) == VC_TRY)
-		say(&SAVED_PAGE, "");
+		ui_say(&ui, &OPEN_PAGE, "");
 	else
-		say(&SAVED_LIVE, "");
+		ui_say(&ui, &SAVED_LIVE, "");
 }
 
 static void restore(void) {
 	/* The list first: a plugin that is listed but gone would be worse. */
 	if (change_config(taiconfig_remove) < 0) {
-		say(&NOT_REMOVED, "");
+		ui_say(&ui, &NOT_REMOVED, "");
 		return;
 	}
 	int left = 0;
@@ -505,7 +494,8 @@ static void restore(void) {
 	ui.installed = plugin_on();
 	taiReloadConfig();
 	ui_saved(&ui);
-	say(left ? &PART_LEFT : &REMOVED, "");
+	ui.choice = ui.saved.choice = CHOICE_OURS;
+	ui_say(&ui, left ? &PART_LEFT : &REMOVED, "");
 }
 
 /* The newest crash file the Vita itself has left, if any: that says most about a crash. */
@@ -617,7 +607,7 @@ static void report(void) {
 
 /* The home screen has copied Sony's pictures since the last save: make ours and have them tried. */
 static int next_page(void) {
-	if (!ui.installed || !plugin_same() || !page_wanted() || !exists(VC_SONY_DONE) || get_state(VC_HOME_FILES[HP_PAGE]) || ui.bad)
+	if (!ui.installed || !plugin_same() || !page_wanted() || !exists(VC_SONY_DONE) || get_state(VC_HOME_FILES[HP_PAGE]) || ui.broken[ui.choice])
 		return 0;
 	notes[0] = 0;
 	if (!make_page())
@@ -634,67 +624,61 @@ static int running(void) {
 	return is;
 }
 
-static uint32_t *canvas; /* graphics memory is slow to read back */
-static void *fb[2];
+/* What came through its test stays on from now. */
+static void keep_worked(void) {
+	int any = 0;
+	for (int p = 0; p < HP_COUNT; p++)
+		if (get_state(VC_HOME_FILES[p]) == VC_WORKED)
+			any |= set_state(VC_HOME_FILES[p], VC_KEEP);
+	if (any)
+		write_choices(); /* so that the plugin looks again */
+}
 
-static void show(void) {
-	static int back;
-	ui_draw(&ui, canvas, SCREEN_W);
-	memcpy(fb[back], canvas, SCREEN_W * SCREEN_H * 4);
+/* ---- the screen ---- */
+
+static uint32_t *now, *before; /* graphics memory is slow to read back */
+static uint32_t *fb[2];
+static int back;
+
+static void flip(void) {
 	SceDisplayFrameBuf f = {sizeof(f), fb[back], SCREEN_W, SCE_DISPLAY_PIXELFORMAT_A8B8G8R8, SCREEN_W, SCREEN_H};
 	sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME);
+	sceDisplayWaitSetFrameBuf(); /* until then the other one is still on the screen */
 	back ^= 1;
-	sceDisplayWaitVblankStart();
+}
+
+/* soft: what was there fades into what is there now. */
+static void show(int soft) {
+	uint32_t *t = before;
+	before = now;
+	now = t;
+	ui_draw(&ui, now);
+	for (int i = 1; soft && i < 5; i++) {
+		blend((Canvas){fb[back], SCREEN_W, SCREEN_H}, before, now, i * 256 / 5);
+		flip();
+	}
+	memcpy(fb[back], now, SCREEN_W * SCREEN_H * 4);
+	flip();
 }
 
 static void act(Action a) {
-	if (a == DO_SAVE || a == DO_RESTORE || a == DO_DROP) { /* these take a while */
-		say(&WAIT, "");
-		show();
-	}
-	if (a == DO_SAVE) {
-		save();
-	} else if (a == DO_RESTORE) {
-		restore();
-	} else if (a == DO_REPORT) {
+	if (a == DO_REPORT)
 		report();
-	} else if (a == DO_PICTURE || a == DO_LOOK) {
-		show_picture();
-	} else if (a == DO_KEEP || a == DO_DROP) {
-		int ok = 1, dropped_page = 0;
-		for (int p = 0; p < HP_COUNT; p++) {
-			if (get_state(VC_HOME_FILES[p]) != VC_WORKED)
-				continue;
-			if (a == DO_KEEP) {
-				ok &= set_state(VC_HOME_FILES[p], VC_KEEP);
-				continue;
-			}
-			if (p == HP_ICONS)
-				ui.on[VC_ICONS] = 0;
-			else if (p == HP_BAR)
-				ui.on[VC_BAR] = 0;
-			else if (p == HP_BATTERY)
-				ui.on[VC_BATTERY] = 0;
-			else
-				dropped_page = 1;
-		}
-		if (a == DO_DROP) {
-			save();
-			/* Settings itself keeps its colour; its page stays off, as after a freeze. */
-			if (dropped_page && !(set_state(VC_HOME_FILES[HP_PAGE], VC_FROZE) && write_choices()))
-				say(&NO_SPACE, "");
-			if (ui.mood == GOOD_NEWS)
-				say(&TURNED_OFF, "");
-		} else if (!ok || !write_choices()) { /* written so that the plugin looks again */
-			say(&NO_SPACE, "");
-		} else {
-			next_page();
-			if (list_parts(ui.asked, sizeof(ui.asked), "T0"))
-				say(strcmp(ui.asked, HOME_NAMES[HP_PAGE]) ? &STILL_TRYING : &OPEN_PAGE, ui.asked);
-			else
-				say(&KEPT, "");
-		}
+	if (a != DO_SAVE && a != DO_RETRY && a != DO_ORIGINAL && a != DO_RESTORE)
+		return;
+	ui.above = BUSY;
+	show(1);
+	if (a == DO_RESTORE) {
+		restore();
+		return;
 	}
+	if (a == DO_ORIGINAL) {
+		memset(ui.on, 0, sizeof(ui.on));
+		ui.choice = CHOICE_SONY;
+	}
+	save(a == DO_RETRY);
+	if (ui.mode == THEMED) /* as it was, if that failed */
+		ui.choice = ui.saved.choice;
 }
 
 /* "key=value" on a line of its own */
@@ -729,29 +713,30 @@ static void hello(void) {
 		for (int i = 0; i < VC_PARTS; i++)
 			ui.on[i] = vc_colour(cfg, i, &ui.colour[i]);
 		ui.choice = choice_from(cfg, "guide");
-		show_picture();
 	}
 	free(cfg);
+	if (ui.choice != CHOICE_SONY)
+		make_thumb(ui.choice);
 	ui_saved(&ui);
-	say(ui.installed ? &ALL_ON : &WELCOME, "");
+	if (!ui.installed && ui.choice == CHOICE_SONY)
+		ui.choice = ui.saved.choice = CHOICE_OURS; /* the themes come with the kitten, until someone chooses */
 	char *g = read_all(VC_GUARD, &len), boot = get_state(VC_BOOT);
+	if (ui.installed && plugin_same())
+		keep_worked();
 	if (!ui.installed) {
 		;
 	} else if (!plugin_same()) {
-		say(&UPDATED, "");
-	} else if (list_parts(ui.asked, sizeof(ui.asked), "W")) {
-		ui.mode = ASK;
-		say(list_parts(names, sizeof(names), "F") ? &SOME_FROZE : &CAME_THROUGH, names);
+		ui_say(&ui, &UPDATED, "");
 	} else if (list_parts(names, sizeof(names), "F")) {
-		say(&FROZE, names);
+		ui_say(&ui, &FROZE, names);
 	} else if (boot >= '0' + VC_BOOT_LIMIT) {
-		say(&BOOT_FAILED, "");
+		ui_say(&ui, &BOOT_FAILED, "");
 	} else if (running() && (next_page() || (get_state(VC_HOME_FILES[HP_PAGE]) == VC_TRY && !list_parts(names, sizeof(names), "0")))) {
-		say(&OPEN_PAGE, "");
+		ui_say(&ui, &OPEN_PAGE, "");
 	} else if (list_parts(names, sizeof(names), "T0P") || get_state(VC_HOME_FILES[HP_COPY]) == VC_TRY || get_state(VC_HOME_FILES[HP_COPY]) == VC_OFF) {
-		say(&STILL_TRYING, names[0] ? names : "Settings page");
+		ui_say(&ui, &STILL_TRYING, names[0] ? names : "Settings page");
 	} else if (g && g[0] >= '0' + VC_GUARD_LIMIT) {
-		say(&SETTINGS_FAILED, "");
+		ui_say(&ui, &SETTINGS_FAILED, "");
 	}
 	free(g);
 	report(); /* so the file is there without asking for it */
@@ -765,50 +750,77 @@ int main(void) {
 		{SCE_CTRL_SELECT, K_SELECT}, {SCE_CTRL_START, K_START}};
 	const SceSize fb_size = (SCREEN_W * SCREEN_H * 4 + 0x3FFFF) & ~0x3FFFFu;
 	for (int i = 0; i < 2; i++) {
+		void *at = NULL;
 		SceUID m = sceKernelAllocMemBlock("fb", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, fb_size, NULL);
-		if (m < 0 || sceKernelGetMemBlockBase(m, &fb[i]) < 0)
+		if (m < 0 || sceKernelGetMemBlockBase(m, &at) < 0)
 			sceKernelExitProcess(1);
+		fb[i] = at;
 	}
-	canvas = malloc(SCREEN_W * SCREEN_H * 4);
-	if (!canvas)
+	now = calloc(SCREEN_W * SCREEN_H, 4);
+	before = calloc(SCREEN_W * SCREEN_H, 4);
+	if (!now || !before)
 		sceKernelExitProcess(1);
+	scePowerSetArmClockFrequency(444); /* as fast as any game may */
 	sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
 
 	ui_init(&ui);
-	say(&WAIT, "");
-	show();
 	hello();
+	show(1);
 	unsigned last = ~0u;
-	int touching = 1, held = 0, redraw = 1;
+	int touching = -1, held = 0, x = 0, y = 0; /* touching: -1 until the finger that opened the app is gone */
+	uint64_t then = sceKernelGetProcessTimeWide();
 	for (;;) {
 		SceCtrlData pad;
 		SceTouchData touch;
+		int redraw = 0, scene = ui.mode * 8 + ui.above, want;
 		memset(&pad, 0, sizeof(pad));
 		memset(&touch, 0, sizeof(touch));
 		sceCtrlPeekBufferPositive(0, &pad, 1);
 		sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1);
+		uint64_t t = sceKernelGetProcessTimeWide();
+		int ms = (int)((t - then) / 1000);
+		ms = ms < 1 ? 1 : ms > 60 ? 60 : ms;
+		then = t;
 
 		unsigned fresh = pad.buttons & ~last;
 		/* Held directions repeat. */
-		held = pad.buttons && pad.buttons == last ? held + 1 : 0;
-		if (held > 20 && held % 3 == 0)
+		held = pad.buttons && pad.buttons == last ? held + ms : 0;
+		if (held > 350) {
 			fresh |= pad.buttons & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+			held -= 60;
+		}
 		last = pad.buttons;
 		for (unsigned i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++)
 			if (fresh & KEYS[i].pad) {
 				act(ui_key(&ui, KEYS[i].key));
 				redraw = 1;
 			}
-		if (touch.reportNum && !touching) {
-			act(ui_touch(&ui, touch.report[0].x / 2, touch.report[0].y / 2));
-			redraw = 1;
+		if (touch.reportNum && touching >= 0) {
+			int nx = touch.report[0].x / 2, ny = touch.report[0].y / 2;
+			int scroll = ui.scroll;
+			if (!touching || nx != x || ny != y) {
+				act(ui_touch(&ui, touching ? MOVE : DOWN, nx, ny));
+				redraw |= ui.slider >= 0 || ui.scroll != scroll;
+			}
+			x = nx, y = ny;
+			touching = 1;
+		} else if (!touch.reportNum) {
+			if (touching == 1) {
+				act(ui_touch(&ui, UP, x, y));
+				redraw = 1;
+			}
+			touching = 0;
 		}
-		touching = touch.reportNum > 0;
-
+		redraw |= ui_tick(&ui, ms);
+		int quiet = !redraw && !pad.buttons && !touch.reportNum; /* time to get things ready, one at a time */
+		if (quiet && (want = ui_wants(&ui)) >= 0) {
+			make_thumb(want);
+			redraw = 1;
+		} else if (quiet)
+			ui_idle(&ui);
 		if (redraw)
-			show();
+			show(scene != ui.mode * 8 + ui.above);
 		else
 			sceDisplayWaitVblankStart();
-		redraw = 0;
 	}
 }

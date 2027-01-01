@@ -1,107 +1,180 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../third_party/qrcodegen.h"
-#include "font.h"
+#include "draw.h"
+#include "picture.h"
 
-static const uint32_t PALETTE[PALETTE_N] = {
-	0xC62828, 0xD84315, 0xEF6C00, 0xB8860B, 0x558B2F, 0x2E7D32, 0x00695C, 0x00838F,
-	0x0277BD, 0x1565C0, 0x283593, 0x4527A0, 0x6A1B9A, 0xAD1457, 0xE91E63, 0xE538B1,
-	0xE647B6, 0xF06292, 0xF7A8D8, 0xEABEF3, 0xFFFFFF, 0x9AA3B5, 0x424242, 0x101014,
+#define INK 0x1C1017
+#define GREY 0x4A3843
+#define ACCENT 0xE62E98
+#define RED 0xD9203F
+#define WHITE 0xFFFFFF
+
+static const char *const PART_NAMES[PARTS] = {"Page", "Clock", "Top bar", "Battery", "Picture"};
+
+/* The order on the screen, from Settings' own look to the last theme. */
+static const struct { const char *name; uint32_t colour[VC_PARTS]; } THEME[THEMES] = {
+	{"Blossom", {0xE647B6, 0xC2208F, 0xF6D3F2, 0xE538B1}},
+	{"Ember", {0xF26A2E, 0x9E3208, 0xFFE0CE, 0xF0632D}},
+	{"Mint", {0x1FAF8B, 0x0B6B54, 0xCFF3E7, 0x1FAF8B}},
+	{"Sky", {0x2F95F0, 0x0A5AA8, 0xD6ECFF, 0x2F95F0}},
+	{"Lavender", {0x8E62E0, 0x5A2FB0, 0xE6DAFF, 0x8E5BE8}},
+	{"Midnight", {0x3F49C8, 0xD5D8FF, 0x1B1D4D, 0x8C92FF}},
+	{"Graphite", {0x4A4A52, 0xFFFFFF, 0x1C1C1E, 0x9AA3B5}},
 };
-static const char *const PART_NAMES[PARTS] = {"Settings", "Clock & icons", "Top bar", "Battery", "Guide icon"};
-static const char *const PART_HELP[PARTS] = {
-	"The Settings app and its page on the home screen",
-	"The time, battery percentage, Wi-Fi and Bluetooth",
-	"The strip behind the clock. Best with a light theme",
-	"The filling of the battery icon",
-	"The picture next to User's Guide on the Settings page"};
+static const uint32_t ORIGINAL[VC_PARTS] = {0x6FA800, 0xF6F6F6, 0x30323A, 0x7DB81E};
 
-#define BG 0x14161D
-#define PANEL 0x222632
-#define TEXT 0xF2F4F8
-#define DIM 0x9AA3B5
-#define GOOD 0x7BD88F
-#define WARN 0xFFC66D
-#define PINK 0xE538B1
-#define BUTTON 0x343B4E
+enum { S_ORIGINAL, S_WHITE = 10, S_BLACK, S_OWN };
+static const uint32_t SWATCH[SWATCHES] = {0, 0xFF4D57, 0xFF8C32, 0xFFCC1F, 0x3ECF6A, 0x16BFA6, 0x2F9DFF, 0x5B5FF0, 0xA35BF2, 0xEE62B8, 0xFFFFFF, 0x1C1C1E, 0};
 
-#define TAB_Y 64
-#define TAB_W 150
-#define TAB_H 40
-#define GRID_X 440
-#define GRID_Y 178
-#define CELL 60
-#define BAR_X 480
-#define BAR_W 360
-#define BAR_Y 190
-#define BAR_STEP 60
-#define ARROW_W 60
-#define LINE 26
+/* ---- colours ---- */
 
-typedef struct { Key key; const char *label; } Button;
-#define BUTTON_X 32
-#define BUTTON_GAP 8
-#define BUTTON_Y 488
-#define BUTTON_H 44
-static const Button ON_MAIN[] = {
-	{K_CROSS, "Save"}, {K_SQUARE, "Fine-tune"}, {K_CIRCLE, "Original"},
-	{K_SELECT, "Pink theme"}, {K_TRIANGLE, "Remove all"}, {K_START, "Help"}, {0}};
-static const Button ON_TUNE[] = {{K_CROSS, "Save"}, {K_CIRCLE, "Back"}, {0}};
-static const Button ON_CONFIRM[] = {{K_CROSS, "Yes, remove it"}, {K_CIRCLE, "Cancel"}, {0}};
-static const Button ON_REPORT[] = {{K_CIRCLE, "Back"}, {K_START, "Read the log"}, {0}};
-static const Button ON_READING[] = {
-	{K_CIRCLE, "Back"}, {K_START, "Code"}, {K_UP, "Up"}, {K_DOWN, "Down"}, {0}};
-static const Button ON_ASK[] = {{K_CROSS, "Yes, keep them"}, {K_CIRCLE, "No, turn them off"}, {0}};
-static const Button *const BUTTONS[] = {ON_MAIN, ON_TUNE, ON_CONFIRM, ON_REPORT, ON_ASK};
-
-static const Button *buttons(const Ui *ui) { return ui->mode == REPORT && ui->reading ? ON_READING : BUTTONS[ui->mode]; }
-
-static int width_of(const char *s, size_t n) {
-	int w = 0;
-	for (; n--; s++)
-		w += small.glyph[(*s < 32 || *s > 126 ? '?' : *s) - 32].advance;
-	return w;
+static uint32_t of_hue(int h) {
+	static const uint32_t RIM[7] = {0xFF4040, 0xFFE040, 0x40E060, 0x30D0F0, 0x4060FF, 0xF040F0, 0xFF4040};
+	h = h < 0 ? 0 : h > 359 ? 359 : h;
+	return mix(RIM[h / 60], RIM[h / 60 + 1], h % 60 * 256 / 60);
 }
 
-static const char *key_name(Key k) { return k == K_SELECT ? "SELECT" : k == K_START ? "START" : ""; }
+static int is_grey(int swatch) { return swatch == S_WHITE || swatch == S_BLACK; }
 
-/* The key's sign or name, then the label, with 10 dots around. */
-static int label_at(const Button *b) {
-	const char *name = key_name(b->key);
-	return 10 + (name[0] ? width_of(name, strlen(name)) + 10 : b->key == K_UP || b->key == K_DOWN ? 4 : 30);
-}
-static int button_width(const Button *b) { return label_at(b) + width_of(b->label, strlen(b->label)) + 12; }
-
-int ui_buttons_end(const Ui *ui) {
-	int x = BUTTON_X - BUTTON_GAP;
-	for (const Button *b = buttons(ui); b->label; b++)
-		x += BUTTON_GAP + button_width(b);
-	return x;
+/* shade: 0 light to 100 dark, with the colour itself in the middle. */
+static uint32_t shaded(int swatch, int hue, int shade) {
+	if (is_grey(swatch))
+		return mix(0xFFFFFF, 0x101012, shade * 256 / 100);
+	uint32_t c = swatch == S_OWN ? of_hue(hue) : SWATCH[swatch];
+	return shade < 50 ? mix(0xFFFFFF, c, shade * 256 / 50) : mix(c, mix(c, 0x080008, 200), (shade - 50) * 256 / 50);
 }
 
-static int shift_of(int channel) { return 16 - 8 * channel; }
+static int apart(uint32_t a, uint32_t b) {
+	int sum = 0;
+	for (int s = 0; s < 24; s += 8)
+		sum += abs((int)(a >> s & 0xFF) - (int)(b >> s & 0xFF));
+	return sum;
+}
+
+/* Puts the panel where the colours are, or as near as it gets. The colours stay as they are. */
+static void find_picks(Ui *ui) {
+	for (int p = 0; p < VC_PARTS; p++) {
+		int best = 1000;
+		ui->pick[p].swatch = S_ORIGINAL;
+		ui->pick[p].shade = 50;
+		ui->pick[p].hue = 320;
+		for (int s = 1; ui->on[p] && s < S_OWN; s++)
+			for (int k = 0; k <= 100; k += 2) {
+				int d = apart(shaded(s, 0, k), ui->colour[p]) + (s < S_WHITE ? 0 : 6);
+				if (d < best) {
+					best = d;
+					ui->pick[p].swatch = s;
+					ui->pick[p].shade = k;
+				}
+			}
+		if (best <= 45 || !ui->on[p])
+			continue;
+		for (int h = 0; h < 360; h += 4)
+			for (int k = 0; k <= 100; k += 4) {
+				int d = apart(shaded(S_OWN, h, k), ui->colour[p]) + 6;
+				if (d < best) {
+					best = d;
+					ui->pick[p].swatch = S_OWN;
+					ui->pick[p].shade = k;
+					ui->pick[p].hue = h;
+				}
+			}
+	}
+}
+
+static void use_pick(Ui *ui) {
+	int p = ui->part, s = ui->pick[p].swatch;
+	ui->on[p] = s != S_ORIGINAL;
+	if (ui->on[p])
+		ui->colour[p] = shaded(s, ui->pick[p].hue, ui->pick[p].shade);
+}
+
+static void pick(Ui *ui, int swatch) {
+	if (swatch < 0 || swatch >= SWATCHES)
+		return;
+	ui->pick[ui->part].swatch = swatch;
+	ui->pick[ui->part].shade = swatch == S_WHITE ? 0 : swatch == S_BLACK ? 95 : 50;
+	use_pick(ui);
+}
+
+/* ---- the row of themes ---- */
+
+static int same_look(const Look *a, const Look *b) {
+	for (int i = 0; i < VC_PARTS; i++)
+		if (a->on[i] != b->on[i] || (a->on[i] && a->colour[i] != b->colour[i]))
+			return 0;
+	return 1;
+}
+
+static Look theme_look(int t) {
+	Look l;
+	for (int i = 0; i < VC_PARTS; i++) {
+		l.on[i] = 1;
+		l.colour[i] = THEME[t].colour[i];
+	}
+	return l;
+}
+
+/* The theme that is saved; THEMES if it is one of their own, -1 if there is none. */
+static int saved_theme(const Ui *ui) {
+	int any = ui->installed && ui->saved.choice != CHOICE_SONY;
+	for (int i = 0; i < VC_PARTS; i++)
+		any |= ui->saved.look.on[i];
+	if (!any)
+		return -1;
+	for (int t = 0; t < THEMES; t++) {
+		Look l = theme_look(t);
+		if (same_look(&l, &ui->saved.look))
+			return t;
+	}
+	return THEMES;
+}
+
+static int own_card(const Ui *ui) { return saved_theme(ui) == THEMES; }
+static int cards(const Ui *ui) { return THEMES + own_card(ui); }
+static Look card_look(const Ui *ui, int card) { return own_card(ui) && !card ? ui->saved.look : theme_look(card - own_card(ui)); }
+static const char *card_name(const Ui *ui, int card) { return own_card(ui) && !card ? "Your colours" : THEME[card - own_card(ui)].name; }
+static int in_use(const Ui *ui, int card) {
+	int t = saved_theme(ui);
+	return ui->installed && t >= 0 && card == (t == THEMES ? 0 : t);
+}
+
+static void take_card(Ui *ui) {
+	Look l = card_look(ui, ui->card);
+	memcpy(ui->on, l.on, sizeof(ui->on));
+	memcpy(ui->colour, l.colour, sizeof(ui->colour));
+}
+
+static void take_back(Ui *ui) {
+	memcpy(ui->on, ui->saved.look.on, sizeof(ui->on));
+	memcpy(ui->colour, ui->saved.look.colour, sizeof(ui->colour));
+	ui->choice = ui->saved.choice;
+}
 
 void ui_init(Ui *ui) {
 	memset(ui, 0, sizeof(*ui));
-	ui->at = 16;
-	for (int i = 0; i < VC_PARTS; i++)
-		ui->colour[i] = PALETTE[ui->at];
+	ui->slider = -1;
 }
 
 void ui_saved(Ui *ui) {
-	memcpy(ui->saved.on, ui->on, sizeof(ui->on));
-	memcpy(ui->saved.colour, ui->colour, sizeof(ui->colour));
+	memcpy(ui->saved.look.on, ui->on, sizeof(ui->on));
+	memcpy(ui->saved.look.colour, ui->colour, sizeof(ui->colour));
 	ui->saved.choice = ui->choice;
+	int t = saved_theme(ui);
+	ui->mode = THEMED;
+	ui->card = t < 0 || t == THEMES ? 0 : t;
+	ui->pos = ui->card * 256;
 }
 
-int ui_changed(const Ui *ui) {
-	for (int i = 0; i < VC_PARTS; i++)
-		if (ui->on[i] != ui->saved.on[i] || (ui->on[i] && ui->colour[i] != ui->saved.colour[i]))
-			return 1;
-	return ui->choice != ui->saved.choice;
+void ui_say(Ui *ui, const Words *w, const char *names) {
+	ui->words = w;
+	snprintf(ui->text, sizeof(ui->text), w->text, names);
+	ui->above = ALERT;
 }
 
 void ui_code(Ui *ui, const char *s) {
@@ -112,417 +185,676 @@ void ui_code(Ui *ui, const char *s) {
 		ui->code[0] = 0;
 }
 
-static void pick(Ui *ui, int at) {
-	ui->at = at;
-	ui->colour[ui->part] = PALETTE[at];
-	ui->on[ui->part] = 1;
+/* ---- where things are ---- */
+
+typedef enum { SOLID, CLEAR, PINK, PALE, DANGER } Kind;
+typedef struct { Box at; Key key; const char *label; Kind kind; } Button;
+
+static const Box SHEET = {24, 370, 912, 156};
+#define SWATCH_SIZE 42
+static Box swatch_box(int i) { return (Box){50 + i * (860 - SWATCH_SIZE) / (SWATCHES - 1), 416, SWATCH_SIZE, SWATCH_SIZE}; }
+#define TILE 88
+#define TILE_STEP 104
+static Box tile_box(const Ui *ui, int i) { return (Box){50 + i * TILE_STEP - ui->scroll, 422, TILE, TILE}; }
+static const Box LR[2] = {{340, 382, 44, 30}, {576, 382, 44, 30}};
+/* The parts on the page as it is drawn in EDIT. */
+static const Box PART_AT[PARTS] = {{6, 46, 948, 520}, {732, 3, 152, 34}, {4, 3, 952, 34}, {888, 3, 58, 34}, {64, 230, 324, 124}};
+
+static int own_colour(const Ui *ui) { return ui->part < VC_PARTS && ui->pick[ui->part].swatch == S_OWN; }
+static int sliders(const Ui *ui) { return ui->part == P_GUIDE || !ui->on[ui->part] ? 0 : own_colour(ui) ? 2 : 1; }
+/* The last slider is the shade; before it, for a colour of their own, the hue. */
+static Box slider_box(const Ui *ui, int i) {
+	return sliders(ui) == 2 ? (Box){50 + i * 440, 482, 420, 22} : (Box){50, 482, 860, 22};
+}
+
+static int menu_y(int i) { return 353 + i * 52; }
+static const Box MENU_BOX = {614, 342, 322, 178};
+static const char *const MENU_ITEMS[3] = {"Help", "Original colours", "Remove Vita Colours"};
+
+#define ALERT_W 440
+#define ALERT_IN (ALERT_W - 56)
+int ui_alert_lines(const Ui *ui) { return paragraph(BODY, 0, 0, ALERT_IN, 0, ui->text, 0); }
+static Box alert_box(const Ui *ui) {
+	int h = 30 + 36 + 8 + ui_alert_lines(ui) * 26 + 24 + 56 + 28;
+	return (Box){(SCREEN_W - ALERT_W) / 2, (SCREEN_H - h) / 2 - 16, ALERT_W, h};
+}
+
+static int buttons(const Ui *ui, Button *b) {
+	int n = 0;
+	if (ui->above == BUSY)
+		return 0;
+	if (ui->above == ALERT) {
+		Box a = alert_box(ui);
+		int y = a.y + a.h - 84, two = ui->words->other != NULL, w = two ? (ALERT_IN - 12) / 2 : ALERT_IN;
+		if (two)
+			b[n++] = (Button){{a.x + 28, y, w, 56}, K_CIRCLE, ui->words->other, PALE};
+		b[n++] = (Button){{a.x + 28 + (two ? w + 12 : 0), y, w, 56}, K_CROSS, ui->words->ok ? ui->words->ok : "OK",
+		                  ui->words->ok_does == DO_RESTORE ? DANGER : PINK};
+		return n;
+	}
+	if (ui->mode == THEMED) {
+		b[n++] = (Button){{258, 464, 212, 56}, K_CROSS, in_use(ui, ui->card) ? "In use" : "Use theme", SOLID};
+		b[n++] = (Button){{484, 464, 212, 56}, K_SQUARE, "Customise", CLEAR};
+		b[n++] = (Button){{782, 464, 154, 56}, K_START, "Menu", CLEAR};
+	} else if (ui->mode == EDIT) {
+		b[n++] = (Button){{24, 58, 142, 50}, K_CIRCLE, "Cancel", CLEAR};
+		b[n++] = (Button){{806, 58, 130, 50}, K_CROSS, "Done", SOLID};
+	} else if (ui->mode == HELP) {
+		b[n++] = (Button){{28, 468, 124, 52}, K_CIRCLE, "Back", SOLID};
+		b[n++] = (Button){{164, 468, 176, 52}, K_SQUARE, "Read the log", CLEAR};
+	} else {
+		b[n++] = (Button){{24, 468, 124, 52}, K_CIRCLE, "Back", SOLID};
+		b[n++] = (Button){{704, 468, 110, 52}, K_UP, "Up", CLEAR};
+		b[n++] = (Button){{826, 468, 110, 52}, K_DOWN, "Down", CLEAR};
+	}
+	return n;
+}
+
+static int inside(Box b, int x, int y, int more) { return x >= b.x - more && x < b.x + b.w + more && y >= b.y - more && y < b.y + b.h + more; }
+
+/* ---- the buttons ---- */
+
+static int limit(int v, int low, int high) { return v < low ? low : v > high ? high : v; }
+
+static void move_card(Ui *ui, int by) { ui->card = limit(ui->card + by, 0, cards(ui) - 1); }
+
+static void scroll_to(Ui *ui, int to) {
+	int most = (CHOICE_FILE + ui->files) * TILE_STEP - 16 - 860;
+	ui->scroll = limit(to, 0, most > 0 ? most : 0);
+}
+
+static Action choose(Ui *ui, int c) {
+	if (c < 0 || c >= CHOICE_FILE + ui->files)
+		return DO_NOTHING;
+	ui->choice = c;
+	int x = tile_box(ui, c).x;
+	if (x < 50)
+		scroll_to(ui, ui->scroll + x - 50 - TILE_STEP / 2);
+	else if (x + TILE > 910)
+		scroll_to(ui, ui->scroll + x + TILE - 910 + TILE_STEP / 2);
+	return DO_PICTURE;
 }
 
 static void go(Ui *ui, int part) {
 	ui->part = part;
-	for (int i = 0; part < VC_PARTS && i < PALETTE_N; i++)
-		if (PALETTE[i] == ui->colour[part])
-			ui->at = i;
+	ui->row = 0;
 }
 
-static Action choose(Ui *ui, int by) {
-	int n = CHOICE_FILE + ui->files;
-	ui->choice = (ui->choice + by + n) % n;
-	ui->bad = 0;
-	return DO_PICTURE;
+static void slide(Ui *ui, int i, int value) { /* value: of 100 */
+	value = limit(value, 0, 100);
+	if (sliders(ui) == 2 && !i)
+		ui->pick[ui->part].hue = value * 359 / 100;
+	else
+		ui->pick[ui->part].shade = value;
+	use_pick(ui);
+}
+static int slid(const Ui *ui, int i) {
+	return sliders(ui) == 2 && !i ? (ui->pick[ui->part].hue * 100 + 358) / 359 : ui->pick[ui->part].shade;
+}
+
+static Action from_menu(Ui *ui) {
+	ui->above = NOTHING;
+	if (ui->item == 0) {
+		ui->mode = HELP;
+		return DO_REPORT;
+	}
+	if (ui->item == 1)
+		return DO_ORIGINAL;
+	ui_say(ui, &ASK_REMOVE, "");
+	return DO_NOTHING;
+}
+
+static Action save(Ui *ui) {
+	if (ui->broken[ui->choice]) {
+		ui_say(ui, &BAD_PICTURE, "");
+		return DO_NOTHING;
+	}
+	return DO_SAVE;
+}
+
+static void scroll_log(Ui *ui, int by) {
+	int lines = 0;
+	for (const char *s = ui->report; *s; s++)
+		lines += *s == '\n';
+	ui->line = limit(ui->line + by, 0, lines > 8 ? lines - 8 : 0);
 }
 
 Action ui_key(Ui *ui, Key k) {
-	int colours = ui->part < VC_PARTS;
-	switch (ui->mode) {
-	case MAIN: {
-		int at = ui->at;
-		if (k == K_L || k == K_R) {
-			go(ui, (ui->part + (k == K_R ? 1 : PARTS - 1)) % PARTS);
-			return DO_NOTHING;
-		}
-		if (!colours && (k == K_LEFT || k == K_RIGHT))
-			return choose(ui, k == K_RIGHT ? 1 : -1);
-		if (!colours && k == K_CIRCLE)
-			return choose(ui, -ui->choice);
-		if (colours) {
-			if (k == K_LEFT && at % 8)
-				at--;
-			else if (k == K_RIGHT && at % 8 < 7)
-				at++;
-			else if (k == K_UP && at >= 8)
-				at -= 8;
-			else if (k == K_DOWN && at < PALETTE_N - 8)
-				at += 8;
-			if (at != ui->at || (!ui->on[ui->part] && (k & (K_LEFT | K_RIGHT | K_UP | K_DOWN))))
-				pick(ui, at);
-			if (k == K_CIRCLE)
-				ui->on[ui->part] = 0;
-			if (k == K_SQUARE) {
-				ui->on[ui->part] = 1;
-				ui->mode = TUNE;
-			}
-		}
-		if (k == K_SELECT) {
-			static const uint32_t SET[VC_PARTS] = {0xE647B6, 0xE538B1, 0xEABEF3, 0xE538B1};
-			for (int i = 0; i < VC_PARTS; i++) {
-				ui->colour[i] = SET[i];
-				ui->on[i] = 1;
-			}
-			if (ui->choice == CHOICE_SONY)
-				ui->choice = CHOICE_OURS;
-			go(ui, ui->part);
-			return DO_LOOK;
-		}
-		if (k == K_TRIANGLE)
-			ui->mode = CONFIRM;
-		if (k == K_START) {
-			ui->mode = REPORT;
-			ui->scroll = 0;
-			ui->reading = 0;
-			return DO_REPORT;
-		}
-		return k == K_CROSS ? DO_SAVE : DO_NOTHING;
-	}
-	case TUNE: {
-		int s = shift_of(ui->channel), v = ui->colour[ui->part] >> s & 0xFF;
-		if (k == K_UP && ui->channel)
-			ui->channel--;
-		if (k == K_DOWN && ui->channel < 2)
-			ui->channel++;
-		if (k == K_LEFT)
-			v = v > 5 ? v - 5 : 0;
-		if (k == K_RIGHT)
-			v = v < 250 ? v + 5 : 255;
-		ui->colour[ui->part] = (ui->colour[ui->part] & ~(0xFFu << s)) | (uint32_t)v << s;
-		if (k == K_CIRCLE)
-			ui->mode = MAIN;
-		return k == K_CROSS ? DO_SAVE : DO_NOTHING;
-	}
-	case CONFIRM:
-		if (k == K_CROSS || k == K_CIRCLE)
-			ui->mode = MAIN;
-		return k == K_CROSS ? DO_RESTORE : DO_NOTHING;
-	case ASK:
+	if (ui->above == BUSY)
+		return DO_NOTHING;
+	if (ui->above == ALERT) {
 		if (k != K_CROSS && k != K_CIRCLE)
 			return DO_NOTHING;
-		ui->mode = MAIN;
-		return k == K_CROSS ? DO_KEEP : DO_DROP;
-	case REPORT:
-		if (k == K_CIRCLE)
-			ui->mode = MAIN;
-		if (k == K_START)
-			ui->reading = !ui->reading;
-		if (k == K_DOWN && ui->reading) {
-			int lines = 0;
-			for (const char *s = ui->report; *s; s++)
-				lines += *s == '\n';
-			if (ui->scroll + 6 < lines)
-				ui->scroll += 6;
+		ui->above = NOTHING;
+		return k == K_CROSS ? ui->words->ok_does : ui->words->other ? ui->words->other_does : DO_NOTHING;
+	}
+	if (ui->above == MENU) {
+		if (k == K_UP || k == K_DOWN)
+			ui->item = limit(ui->item + (k == K_UP ? -1 : 1), 0, 2);
+		if (k == K_CIRCLE || k == K_START)
+			ui->above = NOTHING;
+		return k == K_CROSS ? from_menu(ui) : DO_NOTHING;
+	}
+	switch (ui->mode) {
+	case THEMED:
+		if (k == K_LEFT || k == K_L)
+			move_card(ui, -1);
+		if (k == K_RIGHT || k == K_R)
+			move_card(ui, 1);
+		if (k == K_START) {
+			ui->above = MENU;
+			ui->item = 0;
 		}
-		if (k == K_UP)
-			ui->scroll = ui->scroll > 6 ? ui->scroll - 6 : 0;
+		if (k == K_CROSS || k == K_SQUARE) {
+			take_card(ui);
+			if (k == K_CROSS)
+				return save(ui);
+			find_picks(ui);
+			go(ui, 0);
+			ui->mode = EDIT;
+		}
+		return DO_NOTHING;
+	case EDIT: {
+		int by = k == K_LEFT ? -1 : k == K_RIGHT ? 1 : 0;
+		if (k == K_L || k == K_R)
+			go(ui, (ui->part + (k == K_R ? 1 : PARTS - 1)) % PARTS);
+		if (k == K_CIRCLE) {
+			take_back(ui);
+			ui->mode = THEMED;
+		}
+		if (k == K_CROSS)
+			return save(ui);
+		if (ui->part == P_GUIDE)
+			return by ? choose(ui, ui->choice + by) : DO_NOTHING;
+		if (k == K_UP || k == K_DOWN)
+			ui->row = limit(ui->row + (k == K_DOWN ? 1 : -1), 0, sliders(ui));
+		if (by && !ui->row)
+			pick(ui, ui->pick[ui->part].swatch + by);
+		else if (by)
+			slide(ui, ui->row - 1, slid(ui, ui->row - 1) + 2 * by);
+		return DO_NOTHING;
+	}
+	case HELP:
+		if (k == K_CIRCLE)
+			ui->mode = THEMED;
+		if (k == K_SQUARE) {
+			ui->mode = LOG;
+			ui->line = 0;
+		}
+		return DO_NOTHING;
+	case LOG:
+		if (k == K_CIRCLE)
+			ui->mode = HELP;
+		if (k == K_UP || k == K_DOWN)
+			scroll_log(ui, k == K_DOWN ? 8 : -8);
 	}
 	return DO_NOTHING;
 }
 
-Action ui_touch(Ui *ui, int x, int y) {
-	if (y >= BUTTON_Y - 6 && y < BUTTON_Y + BUTTON_H + 6) {
-		int left = BUTTON_X;
-		for (const Button *b = buttons(ui); b->label; left += button_width(b) + BUTTON_GAP, b++)
-			if (x >= left && x < left + button_width(b))
-				return ui_key(ui, b->key);
-	}
-	if (ui->mode == MAIN && y >= TAB_Y && y < TAB_Y + TAB_H && x >= 32 && x < 32 + PARTS * TAB_W)
-		go(ui, (x - 32) / TAB_W);
-	else if (ui->mode == MAIN && x >= GRID_X && y >= GRID_Y) {
-		int c = (x - GRID_X) / CELL, r = (y - GRID_Y) / CELL;
-		if (c < 8 && r < 3) {
-			if (ui->part < VC_PARTS)
-				pick(ui, r * 8 + c);
-			else if (c == 0 || c == 7)
-				return choose(ui, c ? 1 : -1);
+static Action tap(Ui *ui, int x, int y) {
+	Button b[4];
+	int n = buttons(ui, b);
+	for (int i = 0; i < n; i++)
+		if (inside(b[i].at, x, y, 6))
+			return ui_key(ui, b[i].key);
+	if (ui->above == MENU) {
+		if (!inside(MENU_BOX, x, y, 0)) {
+			ui->above = NOTHING;
+			return DO_NOTHING;
 		}
+		ui->item = limit((y - menu_y(0)) / 52, 0, 2);
+		return from_menu(ui);
 	}
-	if (ui->mode == TUNE && x >= BAR_X - 20 && x <= BAR_X + BAR_W + 20 && y >= BAR_Y - 15 && y < BAR_Y - 15 + 3 * BAR_STEP) {
-		int v = (x - BAR_X) * 255 / BAR_W;
-		ui->channel = (y - BAR_Y + 15) / BAR_STEP;
-		v = v < 0 ? 0 : v > 255 ? 255 : v;
-		int s = shift_of(ui->channel);
-		ui->colour[ui->part] = (ui->colour[ui->part] & ~(0xFFu << s)) | (uint32_t)v << s;
+	if (ui->above != NOTHING)
+		return DO_NOTHING;
+	if (ui->mode == THEMED && y > 36 && y < 366) {
+		if (x < 150 || x > 810)
+			move_card(ui, x < 150 ? -1 : 1);
+		else if (x >= 190 && x < 770)
+			return ui_key(ui, K_SQUARE);
+	} else if (ui->mode == EDIT && y >= SHEET.y) {
+		for (int i = 0; i < 2; i++)
+			if (inside(LR[i], x, y, 12) && y < 416)
+				return ui_key(ui, i ? K_R : K_L);
+		if (ui->part == P_GUIDE) {
+			for (int i = 0; i < CHOICE_FILE + ui->files; i++)
+				if (inside(tile_box(ui, i), x, y, 6))
+					return choose(ui, i);
+		} else {
+			for (int i = 0; i < SWATCHES; i++)
+				if (inside(swatch_box(i), x, y, 9)) {
+					ui->row = 0;
+					pick(ui, i);
+					break;
+				}
+		}
+	} else if (ui->mode == EDIT) {
+		static const int FIRST[PARTS] = {P_GUIDE, VC_BATTERY, VC_ICONS, VC_BAR, VC_SETTINGS};
+		for (int i = 0; i < PARTS; i++)
+			if (inside(PART_AT[FIRST[i]], x, y, 0)) {
+				go(ui, FIRST[i]);
+				break;
+			}
 	}
 	return DO_NOTHING;
+}
+
+Action ui_touch(Ui *ui, Finger f, int x, int y) {
+	int dx = x - ui->touch_x, dy = y - ui->touch_y;
+	if (f == DOWN) {
+		ui->touch_x = x;
+		ui->touch_y = y;
+		ui->scroll_from = ui->scroll;
+		ui->slider = -1;
+		for (int i = 0; ui->mode == EDIT && !ui->above && i < sliders(ui); i++)
+			if (inside(slider_box(ui, i), x, y, 11))
+				ui->slider = i;
+	}
+	if (ui->slider >= 0) {
+		if (ui->mode == EDIT && !ui->above && ui->slider < sliders(ui)) {
+			Box s = slider_box(ui, ui->slider);
+			ui->row = ui->slider + 1;
+			slide(ui, ui->slider, (x - s.x - 23) * 100 / (s.w - 46));
+		}
+		if (f == UP)
+			ui->slider = -1;
+		return DO_NOTHING;
+	}
+	if (f == MOVE && ui->mode == EDIT && ui->part == P_GUIDE && !ui->above && ui->touch_y >= 416 && abs(dx) > 14)
+		scroll_to(ui, ui->scroll_from - dx);
+	if (f != UP)
+		return DO_NOTHING;
+	if (abs(dx) <= 14 && abs(dy) <= 14)
+		return tap(ui, ui->touch_x, ui->touch_y);
+	if (ui->mode == THEMED && !ui->above && abs(dx) > 50 && abs(dx) > abs(dy))
+		move_card(ui, dx > 0 ? -1 : 1);
+	if (ui->mode == LOG && abs(dy) > 30)
+		scroll_log(ui, dy > 0 ? -8 : 8);
+	return DO_NOTHING;
+}
+
+int ui_tick(Ui *ui, int ms) {
+	int target = ui->card * 256, left = target - ui->pos, step = left * ms / 90;
+	if (!left)
+		return 0;
+	if (!step)
+		step = left > 0 ? 1 : -1;
+	ui->pos = abs(step) >= abs(left) || abs(left) < 4 ? target : ui->pos + step;
+	return 1;
+}
+
+int ui_wants(const Ui *ui) {
+	if (ui->choice >= CHOICE_OURS && !ui->thumb[ui->choice] && !ui->broken[ui->choice])
+		return ui->choice;
+	if (ui->mode == EDIT && ui->part == P_GUIDE)
+		for (int i = CHOICE_OURS; i < CHOICE_FILE + ui->files; i++) {
+			int x = tile_box(ui, i).x;
+			if (x > 24 - TILE && x < 936 && !ui->thumb[i] && !ui->broken[i])
+				return i;
+		}
+	return -1;
 }
 
 /* ---- drawing ---- */
 
-static uint32_t *to;
-static int pitch;
-
-static void dot(int x, int y, uint32_t rgb, int a) {
-	if (!to || x < 0 || y < 0 || x >= SCREEN_W || y >= SCREEN_H)
+static void guide(const Ui *ui, int choice, Box b) {
+	if (choice != CHOICE_SONY && ui->thumb[choice] && !ui->broken[choice]) {
+		image(ui->thumb[choice], THUMB, THUMB, b, 0, CLEARLY);
 		return;
-	uint32_t *p = &to[y * pitch + x], old = *p, out = 0xFF000000u;
+	}
+	round_box((Box){b.x + b.w / 10, b.y + b.h / 10, b.w * 8 / 10, b.h * 8 / 10}, b.w / 6, 0xF26A35, 0xDE5222, 256);
+	icon(I_BOOK, b.x + b.w / 4, b.y + b.h / 4, b.w / 2, 3, WHITE);
+}
+
+/* Settings' page on the home screen, roughly, as it will be. wide: as large as the screen. */
+static void vita(const Ui *ui, const Look *l, int wide) {
+	static uint32_t cell[VC_CELL_W * VC_CELL_H];
+	uint32_t c[VC_PARTS];
+	const int top = wide ? 36 : 54, left = wide ? 90 : 140, side = wide ? 104 : 126, low = wide ? 240 : 306;
+	for (int i = 0; i < VC_PARTS; i++)
+		c[i] = l->on[i] ? l->colour[i] : ORIGINAL[i];
+	fill((Box){0, 0, SCREEN_W, SCREEN_H}, 0xE4E0EA);
+	fill((Box){0, 0, SCREEN_W, 40}, c[VC_BAR]);
+	icon(I_WIFI, 18, 6, 28, 2.8f, c[VC_ICONS]);
+	text(LABEL, 744, 7, c[VC_ICONS], "7:00 PM");
+	text(LABEL, 836, 7, c[VC_ICONS], "65%");
+	picture_battery((unsigned char *)cell, c[VC_BATTERY], 3);
+	image(cell, VC_CELL_W, VC_CELL_H, (Box){893, 6, VC_CELL_W, VC_CELL_H}, 0, CLEARLY);
+	page(wide ? (Box){0, 40, SCREEN_W, SCREEN_H - 40} : (Box){56, 62, SCREEN_W - 112, SCREEN_H - 62}, wide ? 0 : 12, c[VC_SETTINGS]);
+	int y = (wide ? 40 : 62) + top;
+	round_box((Box){350, y, 260, 146}, 14, WHITE, WHITE, 44);
+	ring((Box){350, y, 260, 146}, 14, 3, WHITE, 210);
+	round_box((Box){422, y + 96, 116, 34}, 7, 0x1E96D8, 0x1E96D8, 256);
+	text(LABEL, 480 - text_width(LABEL, "Start", 5) / 2, y + 100, WHITE, "Start");
+	guide(ui, ui->choice, (Box){left, low, side, side});
+	text(SUB, left + side + 20, low + side / 2 - 15, WHITE, "User's Guide");
+}
+
+/* The themes as small pictures, kept until something in them changes. */
+#define CARD_W 580
+#define CARD_H 329
+static struct { uint32_t *px; Look look; const uint32_t *guide; int choice, used; } kept[THEMES + 1];
+
+static int is_kept(const Ui *ui, int card) {
+	Look l = card_look(ui, card);
+	return kept[card].used && same_look(&kept[card].look, &l) && kept[card].guide == ui->thumb[ui->choice] && kept[card].choice == ui->choice;
+}
+
+static uint32_t *card_picture(const Ui *ui, int card) {
+	static uint32_t *large;
+	Look l = card_look(ui, card);
+	const uint32_t *thumb = ui->thumb[ui->choice];
+	if (!kept[card].px)
+		kept[card].px = malloc(CARD_W * CARD_H * 4);
+	if (!large)
+		large = malloc(SCREEN_W * SCREEN_H * 4);
+	if (!kept[card].px || !large)
+		return NULL;
+	if (is_kept(ui, card))
+		return kept[card].px;
+	kept[card].used = 1;
+	kept[card].look = l;
+	kept[card].guide = thumb;
+	kept[card].choice = ui->choice;
+	draw_to((Canvas){large, SCREEN_W, SCREEN_H});
+	vita(ui, &l, 0);
+	shrink(kept[card].px, CARD_W, CARD_H, large, SCREEN_W, SCREEN_H);
+	return kept[card].px;
+}
+
+int ui_idle(const Ui *ui) {
+	for (int i = 0; ui->mode == THEMED && i < cards(ui); i++)
+		if (!is_kept(ui, i))
+			return card_picture(ui, i) != NULL;
+	return 0;
+}
+
+/* A soft backdrop in a theme's colours. */
+static void backdrop_of(const Look *l, uint32_t to[WASH_H][WASH_W]) {
+	uint32_t base = l->on[VC_SETTINGS] ? l->colour[VC_SETTINGS] : ORIGINAL[VC_SETTINGS], turned;
+	/* Its neighbour on the colour wheel, for depth: red and green swapped a little towards blue. */
+	turned = mix(base, (base & 0xFF) << 16 | (base >> 9 & 0x7F) << 8 | 0xD0, 90);
+	for (int y = 0; y < WASH_H; y++)
+		for (int x = 0; x < WASH_W; x++) {
+			int a = 190 - ((x - 7) * (x - 7) * 3 + (y - 3) * (y - 3) * 5) * 190 / 400;
+			int b = 256 - ((x - 28) * (x - 28) * 2 + (y - 17) * (y - 17) * 4) * 256 / 420;
+			uint32_t c = mix(base, 0x201020, 26);
+			c = mix(c, mix(base, WHITE, 120), limit(a, 0, 190));
+			to[y][x] = mix(c, mix(turned, 0x180828, 50), limit(b, 0, 256));
+		}
+}
+
+static void backdrop(const Ui *ui) {
+	uint32_t a[WASH_H][WASH_W], b[WASH_H][WASH_W];
+	int from = limit(ui->pos / 256, 0, cards(ui) - 1), t = ui->pos & 255;
+	Look l = card_look(ui, from);
+	backdrop_of(&l, a);
+	if (t && from + 1 < cards(ui)) {
+		l = card_look(ui, from + 1);
+		backdrop_of(&l, b);
+		for (int y = 0; y < WASH_H; y++)
+			for (int x = 0; x < WASH_W; x++)
+				a[y][x] = mix(a[y][x], b[y][x], t);
+	}
+	wash((const uint32_t(*)[WASH_W])a);
+}
+
+static void middle(int font, int y, uint32_t rgb, const char *s) { text(font, (SCREEN_W - text_width(font, s, 999)) / 2, y, rgb, s); }
+
+static void themes(const Ui *ui, uint32_t *px) {
+	int n = cards(ui), at = (ui->pos + 128) / 256;
+	for (int i = 0; i < n; i++)
+		if (abs(i * 256 - ui->pos) < 400)
+			card_picture(ui, i);
+	draw_to((Canvas){px, SCREEN_W, SCREEN_H});
+	backdrop(ui);
+	for (int near = 1; near >= 0; near--) /* the one in front last */
+		for (int i = 0; i < n; i++) {
+			int off = i * 256 - ui->pos, far = limit(abs(off), 0, 256);
+			if ((i != at) != near || abs(off) >= 400)
+				continue;
+			int w = CARD_W - 180 * far / 256, h = w * CARD_H / CARD_W, r = 34 - 8 * far / 256;
+			Box b = {480 + off * 572 / 256 - w / 2, 200 + 17 * far / 256 - h / 2, w, h};
+			shadow(b, r, 30, 14, 0x200518, 110);
+			uint32_t *small = card_picture(ui, i);
+			if (small)
+				image(small, CARD_W, CARD_H, b, r, ui->pos & 255 ? ROUGHLY : FINELY);
+			ring(b, r, 2, WHITE, 150 - 90 * far / 256);
+		}
+	middle(TITLE, 376, WHITE, card_name(ui, limit(at, 0, n - 1)));
+	for (int i = 0; i < n; i++)
+		round_box((Box){480 - n * 17 / 2 + i * 17, 434, 8, 8}, 4, WHITE, WHITE, i == at ? 256 : 110);
+}
+
+static void choice_ring(Box b, int r) {
+	Box o = {b.x - 6, b.y - 6, b.w + 12, b.h + 12};
+	round_box(o, r + 6, ACCENT, ACCENT, 256);
+	o = (Box){b.x - 3, b.y - 3, b.w + 6, b.h + 6};
+	round_box(o, r + 3, WHITE, WHITE, 256);
+}
+
+static void badge(Box b, const char *s, uint32_t rgb, uint32_t back, int a) {
+	round_box(b, 9, back, back, a);
+	text(TINY, b.x + (b.w - text_width(TINY, s, 9)) / 2, b.y + b.h / 2 - 10, rgb, s);
+}
+
+static void slider(const Ui *ui, int i) {
+	Box b = slider_box(ui, i);
+	int hue = sliders(ui) == 2 && !i, s = ui->pick[ui->part].swatch, x = b.x + (b.w - 46) * slid(ui, i) / 100;
+	round_box(b, 11, WHITE, WHITE, 256);
+	for (int k = 0; k < b.w; k += 2) { /* in strips, each as round as the whole */
+		int v = k * 100 / b.w;
+		uint32_t c = hue ? of_hue(v * 359 / 100) : shaded(s, ui->pick[ui->part].hue, v);
+		draw_within((Box){b.x + k, b.y, 2, b.h});
+		round_box(b, 11, c, c, 256);
+	}
+	draw_within((Box){0, 0, 0, 0});
+	ring(b, 11, 1, 0, 34);
+	Box knob = {x, b.y - 4, 46, 30};
+	shadow(knob, 15, 9, 3, 0, 90);
+	round_box(knob, 15, WHITE, WHITE, 256);
+	if (ui->row == i + 1)
+		ring(knob, 15, 3, ACCENT, 256);
+}
+
+static void rainbow(Box b) {
+	for (int k = 0; k < b.w; k++) {
+		uint32_t c = of_hue(k * 359 / b.w);
+		draw_within((Box){b.x + k, b.y, 1, b.h});
+		round_box(b, b.w / 2, mix(c, WHITE, 70), c, 256);
+	}
+	draw_within((Box){0, 0, 0, 0});
+}
+
+static void edit(const Ui *ui) {
+	Look l;
+	memcpy(l.on, ui->on, sizeof(l.on));
+	memcpy(l.colour, ui->colour, sizeof(l.colour));
+	vita(ui, &l, 1);
+	for (int i = PARTS - 1; i >= 0; i--)
+		if (i != ui->part && i != VC_SETTINGS && i != VC_BAR)
+			ring(PART_AT[i], i == P_GUIDE ? 30 : 12, 2, i == P_GUIDE ? WHITE : 0x909090, 90);
+	Box p = PART_AT[ui->part];
+	int r = ui->part == P_GUIDE ? 30 : ui->part == VC_SETTINGS ? 24 : 14;
+	ring((Box){p.x - 2, p.y - 2, p.w + 4, p.h + 4}, r + 2, 2, ACCENT, 256);
+	ring(p, r, 3, WHITE, 256);
+
+	shadow(SHEET, 40, 36, 10, 0x200518, 110);
+	glass(SHEET, 40, 200);
+	badge(LR[0], "L", INK, 0, 26);
+	badge(LR[1], "R", INK, 0, 26);
+	middle(SUB, 381, INK, PART_NAMES[ui->part]);
+	if (ui->part == P_GUIDE) {
+		draw_within((Box){34, SHEET.y, SHEET.w - 20, SHEET.h});
+		for (int i = 0; i < CHOICE_FILE + ui->files; i++) {
+			Box b = tile_box(ui, i);
+			if (b.x > 940 || b.x + b.w < 20)
+				continue;
+			if (i == ui->choice)
+				choice_ring(b, 22);
+			if (i == CHOICE_SONY) {
+				round_box(b, 22, 0xF26A35, 0xDE5222, 256);
+				text(TINY, b.x + (b.w - text_width(TINY, "Original", 8)) / 2, b.y + 34, WHITE, "Original");
+				continue;
+			}
+			round_box(b, 22, 0xF8F0FD, 0xEADDF6, 256);
+			if (ui->broken[i])
+				icon(I_MARK, b.x + 24, b.y + 24, 40, 4, 0x9A86A6);
+			else if (ui->thumb[i])
+				image(ui->thumb[i], THUMB, THUMB, (Box){b.x + 5, b.y + 5, b.w - 10, b.h - 10}, 17, CLEARLY);
+			else
+				icon(I_DOTS, b.x + 29, b.y + 29, 30, 5, 0xB9A6C6);
+		}
+		draw_within((Box){0, 0, 0, 0});
+		return;
+	}
+	for (int i = 0; i < SWATCHES; i++) {
+		Box b = swatch_box(i);
+		if (i == ui->pick[ui->part].swatch)
+			choice_ring(b, b.w / 2);
+		if (i == S_OWN) {
+			rainbow(b);
+		} else if (i == S_ORIGINAL) {
+			round_box(b, b.w / 2, 0xFFFFFF, 0xEFE8F2, 256);
+			icon(I_UNDO, b.x + 9, b.y + 8, 24, 2.6f, GREY);
+		} else
+			round_box(b, b.w / 2, SWATCH[i], SWATCH[i], 256);
+		ring(b, b.w / 2, 1, 0, 34);
+	}
+	for (int i = 0; i < sliders(ui); i++)
+		slider(ui, i);
+	if (!ui->on[ui->part])
+		middle(BODY, 481, GREY, "The original colour");
+}
+
+static void menu(const Ui *ui) {
+	static const Icon SIGNS[3] = {I_HELP, I_UNDO, I_BIN};
+	shadow(MENU_BOX, 34, 36, 12, 0x200518, 120);
+	glass(MENU_BOX, 34, 190);
+	round_box((Box){MENU_BOX.x + 10, menu_y(ui->item), MENU_BOX.w - 20, 52}, 24, 0, 0, 20);
 	for (int i = 0; i < 3; i++) {
-		int o = old >> (8 * i) & 0xFF, n = rgb >> (16 - 8 * i) & 0xFF;
-		out |= (uint32_t)(o + (n - o) * a / 255) << (8 * i);
+		uint32_t c = i == 2 ? RED : INK;
+		icon(SIGNS[i], MENU_BOX.x + 24, menu_y(i) + 13, 26, 2.4f, c);
+		text(LABEL, MENU_BOX.x + 66, menu_y(i) + 12, c, MENU_ITEMS[i]);
 	}
-	*p = out;
 }
 
-static void rect(int x, int y, int w, int h, uint32_t rgb) {
-	for (int j = y; j < y + h; j++)
-		for (int i = x; i < x + w; i++)
-			dot(i, j, rgb, 255);
+static void dim(int a) { round_box((Box){0, 0, SCREEN_W, SCREEN_H}, 0, 0x180412, 0x180412, a); }
+
+static void alert(const Ui *ui) {
+	Box b = alert_box(ui);
+	dim(70);
+	shadow(b, 40, 40, 16, 0x200518, 130);
+	glass(b, 40, 196);
+	text(HEAD, b.x + 28, b.y + 28, INK, ui->words->title);
+	paragraph(BODY, b.x + 28, b.y + 74, ALERT_IN, GREY, ui->text, 1);
 }
 
-static int text(const Font *f, int x, int y, uint32_t rgb, const char *s) {
-	for (; *s && *s != '\n'; s++) {
-		int c = *s < 32 || *s > 126 ? '?' : *s;
-		const Glyph *g = &f->glyph[c - 32];
-		for (int j = 0; j < g->h; j++)
-			for (int i = 0; i < g->w; i++) {
-				int a = f->px[g->at + j * g->w + i];
-				if (a)
-					dot(x + g->left + i, y + g->top + j, rgb, a);
-			}
-		x += g->advance;
+static void help(const Ui *ui) {
+	dim(60);
+	int side = ui->code[0] ? qrcodegen_getSize(ui->code) : 0, dot = side ? 524 / (side + 8) : 0, all = (side + 8) * dot;
+	if (side) {
+		Box b = {SCREEN_W - all - 10, (SCREEN_H - all) / 2, all, all};
+		round_box(b, 24, WHITE, WHITE, 256);
+		for (int j = 0; j < side; j++)
+			for (int i = 0; i < side; i++)
+				if (qrcodegen_getModule(ui->code, i, j))
+					fill((Box){b.x + (i + 4) * dot, b.y + (j + 4) * dot, dot, dot}, 0);
 	}
-	return x;
+	const int line = FONTS[BODY].line;
+	int y = 24;
+	text(SUB, 32, y, WHITE, "If your Vita freezes");
+	y += 32;
+	y += line * paragraph(BODY, 32, y, 374, 0xF6E6F1, "Hold the power button for 30 seconds, then turn it on. Your colours stay off until you run your hack.", 1);
+	y += 18;
+	text(SUB, 32, y, WHITE, "Report a problem");
+	y += 32;
+	y += line * paragraph(BODY, 32, y, 374, 0xF6E6F1,
+	                      side ? "Say what happened and add a sharp photo of this code. It holds the log and the names of your plugins. Post it at:"
+	                           : "Say what happened and add the log, which is the file below. Post it at:", 1);
+	y += line * paragraph(LABEL, 32, y, 374, WHITE, HELP_AT, 1);
+	y += 14;
+	paragraph(TINY, 32, y, 374, 0xF6E6F1, ui->saved_to, 1);
+	text(TINY, 32, 442, 0xF6E6F1, "Version " APP_VERSION);
 }
 
-static void picture(const unsigned char *c, int x, int y, int side) {
-	for (int j = 0; j < side; j++)
-		for (int i = 0; i < side; i++) {
-			const unsigned char *p = c + (j * THUMB / side * THUMB + i * THUMB / side) * 4;
-			if (p[3])
-				dot(x + i, y + j, (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2], p[3]);
-		}
-}
-
-static int wrap(int x, int y, int w, uint32_t rgb, const char *s) {
-	while (*s) {
-		size_t end = 0, i = 0;
-		char line[160];
-		for (;; i++) {
-			if (!s[i] || s[i] == ' ' || s[i] == '\n') {
-				if (width_of(s, i) > w || i >= sizeof(line))
-					break;
-				end = i;
-				if (!s[i] || s[i] == '\n')
-					break;
-			}
-		}
-		if (!end)
-			end = i < sizeof(line) - 1 ? i : sizeof(line) - 1;
-		memcpy(line, s, end);
-		line[end] = 0;
-		text(&small, x, y, rgb, line);
-		y += LINE;
-		s += end;
-		if (*s == ' ' || *s == '\n')
-			s++;
+static void reading(const Ui *ui) {
+	const Box b = {24, 24, 912, 428};
+	const char *s = ui->report;
+	glass(b, 34, 200);
+	for (int i = 0; i < ui->line && *s; i++) {
+		const char *e = strchr(s, '\n');
+		s = e ? e + 1 : s + strlen(s);
 	}
-	return y;
+	draw_within((Box){b.x + 24, b.y, b.w - 48, b.h});
+	for (int i = 0; i < 18 && *s; i++) {
+		const char *e = strchr(s, '\n');
+		text(TINY, b.x + 24, b.y + 14 + i * 22, INK, s);
+		s = e ? e + 1 : s + strlen(s);
+	}
+	draw_within((Box){0, 0, 0, 0});
 }
 
-/* A PlayStation button's sign, 20 dots across round x, y. */
-static void sign(Key k, int cx, int cy) {
-	for (int j = -11; j <= 11; j++)
-		for (int i = -11; i <= 11; i++) {
-			int ax = i < 0 ? -i : i, ay = j < 0 ? -j : j, in = 0;
-			uint32_t rgb = 0;
-			if (k == K_CROSS) {
-				in = ax <= 8 && ay <= 8 && ax - ay <= 1 && ay - ax <= 1;
-				rgb = 0x8FB4F5;
-			} else if (k == K_CIRCLE) {
-				int d = i * i + j * j;
-				in = d <= 86 && d >= 50;
-				rgb = 0xF58A8F;
-			} else if (k == K_SQUARE) {
-				in = ax <= 8 && ay <= 8 && (ax > 5 || ay > 5);
-				rgb = 0xEDA0D8;
-			} else if (k == K_TRIANGLE) { /* sides twice as steep as wide */
-				int out = ay <= 8 && 2 * ax <= j + 9, hole = j <= 5 && 2 * ax <= j + 3;
-				in = out && !hole;
-				rgb = 0x7FD8B8;
-			}
-			if (in)
-				dot(cx + i, cy + j, rgb, 255);
-		}
-}
-
-/* Settings' page, roughly, as it will be. */
-static void preview(const Ui *ui) {
-	const int x = 32, y = 124, w = 368, h = 216;
-	uint32_t page = ui->on[VC_SETTINGS] ? ui->colour[VC_SETTINGS] : 0x6FA800;
-	uint32_t ink = ui->on[VC_ICONS] ? ui->colour[VC_ICONS] : 0xF6F6F6;
-	rect(x - 3, y - 3, w + 6, h + 6, 0x3A4052);
-	rect(x, y, w, h, 0xC9CBD6);
-	rect(x, y, w, 26, ui->on[VC_BAR] ? ui->colour[VC_BAR] : 0x30323A);
-	for (int j = 0; j < h - 34; j++)
-		for (int i = 0; i < w - 48; i++) {
-			int dx = i - 130, dy = j - 80, d = 100 - (dx * dx + dy * dy) / 1100;
-			d = d < 45 ? 45 : d;
-			uint32_t c = 0;
-			for (int s = 0; s < 24; s += 8)
-				c |= (page >> s & 0xFF) * (uint32_t)d / 100 << s;
-			dot(x + 24 + i, y + 34 + j, c, 255);
-		}
-	text(&small, x + 8, y + 2, ink, "Wi-Fi");
-	text(&small, x + 160, y + 2, ink, "7:00 PM 65%");
-	rect(x + 280, y + 8, 3, 8, 0x1C1418);
-	rect(x + 283, y + 5, 32, 15, 0x1C1418);
-	rect(x + 285, y + 7, 28, 11, 0xFFFFFF);
-	rect(x + 293, y + 8, 19, 9, ui->on[VC_BATTERY] ? ui->colour[VC_BATTERY] : 0x7DB81E);
-	rect(x + w - 40, y, 40, 28, 0x38B6FF);
-	text(&small, x + 34, y + 42, 0xFFFFFF, "Settings");
-	rect(x + 130, y + 72, 108, 60, 0xE8E8E8);
-	rect(x + 134, y + 76, 100, 52, page);
-	rect(x + 154, y + 102, 60, 22, 0x1E96D8);
-	text(&small, x + 163, y + 101, 0xFFFFFF, "Start");
-	if (ui->choice == CHOICE_SONY || ui->bad)
-		rect(x + 44, y + 142, 56, 56, 0xE8592A);
+static void button(const Ui *ui, const Button *b) {
+	static const uint32_t INKS[] = {INK, WHITE, WHITE, INK, WHITE};
+	uint32_t ink = INKS[b->kind];
+	const int r = b->at.h / 2;
+	int sign = b->key == K_CROSS ? I_CROSS : b->key == K_CIRCLE ? I_CIRCLE : b->key == K_SQUARE ? I_SQUARE : -1;
+	int start = b->key == K_START, lead = sign >= 0 ? 30 : start ? 64 : 0;
+	if (b->kind == CLEAR) {
+		shadow(b->at, r, 18, 7, 0x200518, 70);
+		glass(b->at, r, 44);
+	} else if (b->kind == SOLID) {
+		shadow(b->at, r, 18, 7, 0x200518, 90);
+		round_box(b->at, r, WHITE, WHITE, 256);
+	} else if (b->kind == PALE)
+		round_box(b->at, r, 0, 0, 26);
 	else
-		picture(ui->thumb, x + 38, y + 136, 68);
-	text(&small, x + 120, y + 160, 0xFFFFFF, "User's Guide");
+		round_box(b->at, r, b->kind == PINK ? ACCENT : RED, b->kind == PINK ? ACCENT : RED, 256);
+	if (b->key == K_CROSS && ui->mode == THEMED && !ui->above && in_use(ui, ui->card))
+		sign = I_CHECK;
+	int x = b->at.x + (b->at.w - lead - text_width(LABEL, b->label, 99)) / 2, y = b->at.y + r;
+	if (sign >= 0)
+		icon((Icon)sign, x, y - 11, 22, 2.6f, ink);
+	if (start)
+		badge((Box){x, y - 12, 56, 24}, "START", ink, WHITE, 60);
+	text(LABEL, x + lead, y - 14, ink, b->label);
 }
 
-static void arrow(int x, int right) {
-	rect(x, GRID_Y, ARROW_W, 176, BUTTON);
-	text(&big, x + 20, GRID_Y + 70, TEXT, right ? ">" : "<");
-}
-
-int ui_lines(const char *message) {
-	to = NULL;
-	return wrap(0, 0, 860, 0, message) / LINE;
-}
-
-void ui_draw(const Ui *ui, uint32_t *px, int stride) {
-	char b[200];
-	to = px;
-	pitch = stride;
-	rect(0, 0, SCREEN_W, SCREEN_H, BG);
-	text(&big, 32, 14, TEXT, "Vita Colours");
-	if (ui->mode != REPORT)
-		{
-		int changed = ui_changed(ui), x = 250;
-		uint32_t rgb = changed ? WARN : ui->installed ? GOOD : DIM;
-		rect(x, 32, 10, 10, rgb);
-		text(&small, x + 18, 26, rgb, changed ? "Not saved yet" : ui->installed ? "On" : "Off");
-		text(&small, 928 - width_of("v" APP_VERSION, sizeof("v" APP_VERSION) - 1), 26, DIM, "v" APP_VERSION);
+void ui_draw(Ui *ui, uint32_t *px) {
+	Button b[4];
+	Above above = ui->above;
+	draw_to((Canvas){px, SCREEN_W, SCREEN_H});
+	if (ui->mode == THEMED)
+		themes(ui, px);
+	else if (ui->mode == EDIT)
+		edit(ui);
+	else {
+		backdrop(ui);
+		if (ui->mode == HELP)
+			help(ui);
+		else
+			reading(ui);
 	}
-
-	if (ui->mode == REPORT && !ui->reading) {
-		int side = ui->code[0] ? qrcodegen_getSize(ui->code) : 0, dot_size = side ? SCREEN_H / (side + 8) : 0;
-		int all = (side + 8) * dot_size, x = SCREEN_W - all, y = (SCREEN_H - all) / 2;
-		if (side) {
-			rect(x, 0, all, SCREEN_H, 0xFFFFFF);
-			for (int j = 0; j < side; j++)
-				for (int i = 0; i < side; i++)
-					if (qrcodegen_getModule(ui->code, i, j))
-						rect(x + (i + 4) * dot_size, y + (j + 4) * dot_size, dot_size, dot_size, 0);
-		}
-		int at = wrap(32, 66, 370, WARN, "Frozen Vita?");
-		at = wrap(32, at, 370, TEXT, "Hold the power button for 30 seconds, then turn it on. Your colours stay off until your hack runs.");
-		at = wrap(32, at + 10, 370, WARN, "Want to report a problem?");
-		at = wrap(32, at, 370, TEXT, side ? "Say what happened and add one sharp photo of this square. It holds the log and your list of plugins. Post it at:"
-		                                  : "Say what happened and add the log file below. Post it at:");
-		at = wrap(32, at, 370, GOOD, HELP_AT);
-		at = wrap(32, at + 10, 370, DIM, "The full log is saved here:");
-		wrap(32, at, 370, DIM, ui->saved_to);
-	} else if (ui->mode == REPORT) {
-		const char *s = ui->report;
-		for (int i = 0; i < ui->scroll && *s; i++) {
-			const char *e = strchr(s, '\n');
-			s = e ? e + 1 : s + strlen(s);
-		}
-		if (!*s)
-			text(&small, 32, 96, DIM, "(end of the log)");
-		for (int i = 0; i < 15 && *s; i++) {
-			const char *e = strchr(s, '\n');
-			text(&small, 32, 94 + i * 25, TEXT, s);
-			s = e ? e + 1 : s + strlen(s);
-		}
-	} else {
-		for (int i = 0; i < PARTS; i++) {
-			int x = 32 + i * TAB_W, set = i < VC_PARTS ? ui->on[i] : ui->choice != CHOICE_SONY;
-			rect(x, TAB_Y, TAB_W - 6, TAB_H, i == ui->part ? 0x4A5470 : PANEL);
-			if (i < VC_PARTS && set)
-				rect(x, TAB_Y + TAB_H - 4, TAB_W - 6, 4, ui->colour[i]);
-			text(&small, x + 10, TAB_Y + 7, set ? TEXT : DIM, PART_NAMES[i]);
-		}
-		preview(ui);
+	if (above == NOTHING || above == MENU) {
+		int n = buttons(ui, b);
+		for (int i = 0; i < n; i++)
+			if (above == NOTHING || i < n - 1)
+				button(ui, &b[i]);
 	}
-
-	if (ui->mode == MAIN)
-		text(&small, 800, TAB_Y + 7, DIM, "L / R: switch");
-	if (ui->mode == MAIN || ui->mode == TUNE)
-		text(&small, GRID_X, 116, TEXT, PART_HELP[ui->part]);
-	if (ui->mode == MAIN && ui->part < VC_PARTS) {
-		text(&small, GRID_X, 144, DIM, ui->on[ui->part] ? "D-pad or touch: pick a colour" : "Now: the original colour. Pick one to change it");
-		for (int i = 0; i < PALETTE_N; i++) {
-			int x = GRID_X + i % 8 * CELL, y = GRID_Y + i / 8 * CELL;
-			if (i == ui->at && ui->on[ui->part])
-				rect(x, y, CELL - 4, CELL - 4, PALETTE[i] == 0xFFFFFF ? PINK : 0xFFFFFF);
-			rect(x + 4, y + 4, CELL - 12, CELL - 12, PALETTE[i]);
-		}
-	} else if (ui->mode == MAIN) {
-		int c = ui->choice;
-		text(&small, GRID_X, 144, DIM, "Left / Right: pick a picture");
-		arrow(GRID_X, 0);
-		arrow(GRID_X + 7 * CELL, 1);
-		rect(GRID_X + 70, GRID_Y, 340, 176, PANEL);
-		if (c != CHOICE_SONY && !ui->bad)
-			picture(ui->thumb, GRID_X + 192, GRID_Y + 12, THUMB);
-		if (c == CHOICE_SONY)
-			snprintf(b, sizeof(b), "The original");
-		else if (c == CHOICE_OURS)
-			snprintf(b, sizeof(b), "Plum the kitten");
-		else {
-			const char *name = strrchr(ui->file[c - CHOICE_FILE], '/');
-			snprintf(b, sizeof(b), "%d of %d: %.24s", c - CHOICE_FILE + 1, ui->files, name ? name + 1 : ui->file[c - CHOICE_FILE]);
-		}
-		text(&small, GRID_X + 82, GRID_Y + 118, TEXT, b);
-		text(&small, GRID_X + 82, GRID_Y + 144, ui->bad ? WARN : DIM,
-		     ui->bad ? "Damaged, or over 4096 pixels" : ui->files ? "Press Right for your own pictures" : "Add yours to ux0:picture");
-	} else if (ui->mode == TUNE) {
-		static const char *const NAME[] = {"R", "G", "B"};
-		text(&small, GRID_X, 144, DIM, "Up / Down: pick a bar.  Left / Right: change it");
-		for (int c = 0; c < 3; c++) {
-			int y = BAR_Y + c * BAR_STEP, v = ui->colour[ui->part] >> shift_of(c) & 0xFF;
-			text(&small, GRID_X, y + 2, c == ui->channel ? TEXT : DIM, NAME[c]);
-			rect(BAR_X, y + 4, BAR_W, 18, PANEL);
-			rect(BAR_X, y + 4, v * BAR_W / 255, 18, 0xFFu << shift_of(c));
-			rect(BAR_X + v * BAR_W / 255 - 4, y - 2, 8, 30, c == ui->channel ? 0xFFFFFF : DIM);
-			snprintf(b, sizeof(b), "%d", v);
-			text(&small, BAR_X + BAR_W + 20, y + 2, TEXT, b);
-		}
-	} else if (ui->mode == CONFIRM) {
-		wrap(GRID_X, 124, 480, TEXT,
-		     "Remove Vita Colours?\n \nYour Vita goes back to its original look after a restart.\n \n"
-		     "Your own pictures and your other plugins stay.");
-	} else if (ui->mode == ASK) {
-		int y = wrap(GRID_X, 124, 480, TEXT, "Do you want to keep these?\n ");
-		y = wrap(GRID_X, y, 480, GOOD, ui->asked);
-		wrap(GRID_X, y, 480, TEXT, " \nThey stay on until you change them here.");
+	if (above == MENU)
+		menu(ui);
+	if (above == ALERT) {
+		alert(ui);
+		int n = buttons(ui, b);
+		for (int i = 0; i < n; i++)
+			button(ui, &b[i]);
 	}
-	if (ui->mode != REPORT) {
-		uint32_t rgb = ui->mood == GOOD_NEWS ? GOOD : ui->mood == PROBLEM ? WARN : TEXT;
-		const char *rest = strchr(ui->message, '\n');
-		rect(32, 362, 896, 116, PANEL);
-		rect(32, 362, 4, 116, rgb);
-		text(&small, 52, 368, rgb, ui->message);
-		if (rest)
-			wrap(52, 368 + LINE, 860, TEXT, rest + 1);
-	}
-	int x = BUTTON_X;
-	for (const Button *k = buttons(ui); k->label; k++) {
-		int w = button_width(k);
-		rect(x, BUTTON_Y, w, BUTTON_H, k->key == K_CROSS ? 0x3B5B9A : BUTTON);
-		sign(k->key, x + 20, BUTTON_Y + BUTTON_H / 2);
-		text(&small, x + 10, BUTTON_Y + 11, DIM, key_name(k->key));
-		text(&small, x + label_at(k), BUTTON_Y + 11, TEXT, k->label);
-		x += w + BUTTON_GAP;
+	if (above == BUSY) {
+		Box a = {380, 236, 200, 64};
+		dim(70);
+		shadow(a, 32, 30, 10, 0x200518, 120);
+		glass(a, 32, 196);
+		middle(LABEL, 254, INK, "One moment...");
 	}
 }
