@@ -18,9 +18,17 @@ Pick a ready-made theme, or press **Customise** and change any part on its own:
 | **Battery** | The filling of the battery icon |
 | **Picture** | The picture next to User's Guide on the Settings page. Use your own, or Plum the kitten |
 
-Press **△ Shuffle** in Customise for a random matching look.
+Press **△ Shuffle** in Customise for a random matching look, and **Start** (Keep) to save a look and its picture\nas one of up to three themes of your own. **△** on one of them in the row of themes removes it.
 
 Everything works by touch or with the buttons.
+
+## What it looks like
+
+<p>
+<img src="docs/themes.png" width="32%" alt="Choosing a theme">
+<img src="docs/customise.png" width="32%" alt="Choosing your own colours">
+<img src="docs/my-theme.png" width="32%" alt="A theme you kept">
+</p>
 
 ## Before you install
 

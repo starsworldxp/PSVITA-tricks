@@ -579,14 +579,26 @@ static int set_parts(int retry) {
 
 /* ---- the buttons ---- */
 
+static int find_file(const char *v, size_t len);
+static void keep_copies(void);
+
 static int write_lists(void) {
-	static char b[PICTURES * 170];
+	static char b[PICTURES * 170 + MINE * 220];
 	size_t at = (size_t)snprintf(b, sizeof(b), "order=%s\n", ui.oldest_first ? "oldest" : "newest");
 	for (int i = ui.recents - 1; i >= 0; i--)
 		at += (size_t)snprintf(b + at, sizeof(b) - at, "used=%s\n", ui.file[ui.recent[i] - CHOICE_FILE]);
 	for (int i = 0; i < ui.files; i++)
 		if (ui.favourite[i])
 			at += (size_t)snprintf(b + at, sizeof(b) - at, "favourite=%s\n", ui.file[i]);
+	for (int i = 0; i < ui.mines; i++) {
+		const Look *l = &ui.mine[i].look;
+		int on = 0, c = ui.mine[i].choice;
+		for (int p = 0; p < VC_PARTS; p++)
+			on |= l->on[p] << p;
+		at += (size_t)snprintf(b + at, sizeof(b) - at, "theme=%X %06X %06X %06X %06X %s\n", on, (unsigned)l->colour[0],
+			(unsigned)l->colour[1], (unsigned)l->colour[2], (unsigned)l->colour[3],
+			c == CHOICE_SONY ? "none" : c == CHOICE_OURS ? "ours" : ui.file[c - CHOICE_FILE]);
+	}
 	sceIoMkdir("ur0:data", 0777);
 	sceIoMkdir(VC_DIR, 0777);
 	return write_all(LISTS, b, (int)at);
@@ -602,13 +614,23 @@ static void read_lists(void) {
 		*v++ = 0;
 		if (!strcmp(s, "order"))
 			ui.oldest_first = !strcmp(v, "oldest");
-		for (int i = 0; i < ui.files; i++)
-			if (!strcmp(ui.file[i], v)) {
-				if (!strcmp(s, "used"))
-					ui_used(&ui, CHOICE_FILE + i);
-				else if (!strcmp(s, "favourite"))
-					ui.favourite[i] = 1;
+		if (!strcmp(s, "used") || !strcmp(s, "favourite")) {
+			int c = find_file(v, strlen(v));
+			if (c >= CHOICE_FILE && s[0] == 'u')
+				ui_used(&ui, c);
+			else if (c >= CHOICE_FILE)
+				ui.favourite[c - CHOICE_FILE] = 1;
+		}
+		unsigned on, rgb[VC_PARTS];
+		int from = 0;
+		if (!strcmp(s, "theme") && ui.mines < MINE && sscanf(v, "%x %x %x %x %x %n", &on, &rgb[0], &rgb[1], &rgb[2], &rgb[3], &from) == 5 && from) {
+			const char *pic = v + from;
+			for (int p = 0; p < VC_PARTS; p++) {
+				ui.mine[ui.mines].look.on[p] = on >> p & 1;
+				ui.mine[ui.mines].look.colour[p] = rgb[p] & 0xFFFFFF;
 			}
+			ui.mine[ui.mines++].choice = !strcmp(pic, "none") ? CHOICE_SONY : !strcmp(pic, "ours") ? CHOICE_OURS : find_file(pic, strlen(pic));
+		}
 	}
 	free(t);
 }
@@ -714,6 +736,7 @@ static void restore(void) {
 	for (int i = 0; i < VC_PARTS; i++)
 		ui.on[i] = 0;
 	ui.choice = CHOICE_SONY;
+	ui.mines = 0;
 	ui.installed = plugin_on();
 	taiReloadConfig();
 	ui_saved(&ui);
@@ -900,8 +923,12 @@ static int show(int ms) {
 static void act(Action a) {
 	if (a == DO_REPORT)
 		report();
-	if (a == DO_LISTS)
+	if (a == DO_FORGET)
+		ui_forget(&ui);
+	if (a == DO_LISTS || a == DO_FORGET) {
+		keep_copies();
 		write_lists();
+	}
 	if (a != DO_SAVE && a != DO_RETRY && a != DO_ORIGINAL && a != DO_RESTORE)
 		return;
 	rest_maker();
@@ -922,6 +949,42 @@ static void act(Action a) {
 }
 
 /* "key=value" on a line of its own */
+/* The choice for a file by name: listed, or not but still there or with a copy of ours. */
+static int find_file(const char *v, size_t len) {
+	for (int i = 0; i < ui.files; i++)
+		if (strlen(ui.file[i]) == len && !strncmp(ui.file[i], v, len))
+			return CHOICE_FILE + i;
+	char path[160], copy[80];
+	if (len >= sizeof(path) || ui.files >= PICTURES)
+		return CHOICE_SONY;
+	memcpy(path, v, len);
+	path[len] = 0;
+	kept_path(path, copy, sizeof(copy));
+	if (!exists(path) && !exists(copy))
+		return CHOICE_SONY;
+	int i = ui.files++;
+	strcpy(ui.file[i], path);
+	strcpy(found[i].path, path);
+	found[i].when = found[i].size = 0;
+	return CHOICE_FILE + i;
+}
+
+/* Copies of the pictures that are saved or in a kept theme, where there is none yet. */
+static void keep_copies(void) {
+	for (int i = -1; i < ui.mines; i++) {
+		int c = i < 0 ? ui.saved.choice : ui.mine[i].choice, w, h;
+		char copy[80];
+		if (c < CHOICE_FILE)
+			continue;
+		kept_path(ui.file[c - CHOICE_FILE], copy, sizeof(copy));
+		if (exists(copy))
+			continue;
+		unsigned char *px = open_choice(c, &w, &h);
+		keep_copy(c, px, w, h);
+		free(px);
+	}
+}
+
 static int choice_from(const char *cfg, const char *key) {
 	size_t n = strlen(key);
 	for (const char *s = cfg; s; s = strchr(s, '\n')) {
@@ -932,23 +995,7 @@ static int choice_from(const char *cfg, const char *key) {
 		size_t len = strcspn(v, "\r\n");
 		if (len == 4 && !strncmp(v, "ours", 4))
 			return CHOICE_OURS;
-		for (int i = 0; i < ui.files; i++)
-			if (strlen(ui.file[i]) == len && !strncmp(ui.file[i], v, len))
-				return CHOICE_FILE + i;
-		/* Not among the pictures listed: still there all the same, or we have a copy. */
-		char path[160], copy[80];
-		if (len >= sizeof(path))
-			return CHOICE_SONY;
-		memcpy(path, v, len);
-		path[len] = 0;
-		kept_path(path, copy, sizeof(copy));
-		if (!exists(path) && !exists(copy))
-			return CHOICE_SONY;
-		int i = ui.files < PICTURES ? ui.files++ : PICTURES - 1;
-		strcpy(ui.file[i], path);
-		strcpy(found[i].path, path);
-		found[i].when = found[i].size = 0;
-		return CHOICE_FILE + i;
+		return find_file(v, len);
 	}
 	return CHOICE_SONY;
 }
@@ -973,17 +1020,10 @@ static void hello(void) {
 	free(cfg);
 	if (ui.choice != CHOICE_SONY)
 		got_thumb(ui.choice, small_picture(ui.choice));
-	if (ui.choice >= CHOICE_FILE) { /* chosen before there were copies */
-		char copy[80];
-		int w, h;
-		kept_path(ui.file[ui.choice - CHOICE_FILE], copy, sizeof(copy));
-		unsigned char *px = exists(copy) ? NULL : open_choice(ui.choice, &w, &h);
-		keep_copy(ui.choice, px, w, h);
-		free(px);
-	}
 	ui_saved(&ui);
 	if (!ui.installed && ui.choice == CHOICE_SONY)
 		ui.choice = ui.saved.choice = CHOICE_OURS; /* the themes come with the kitten, until someone chooses */
+	keep_copies(); /* for pictures chosen before there were copies */
 	char *g = read_all(VC_GUARD, &len), boot = get_state(VC_BOOT);
 	if (ui.installed && plugin_same())
 		keep_worked();

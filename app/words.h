@@ -3,7 +3,7 @@
 #define WORDS_H
 
 /* What main.c does for the screen. */
-typedef enum { DO_NOTHING, DO_SAVE, DO_RETRY, DO_ORIGINAL, DO_RESTORE, DO_REPORT, DO_LISTS } Action;
+typedef enum { DO_NOTHING, DO_SAVE, DO_RETRY, DO_ORIGINAL, DO_RESTORE, DO_REPORT, DO_LISTS, DO_FORGET } Action;
 
 typedef struct {
 	const char *title, *text; /* %s: names of parts */
@@ -50,6 +50,13 @@ static const Words
 		.other = "Try again", .other_does = DO_RETRY},
 	BAD_PICTURE = {.title = "Choose another picture",
 		.text = "This one is damaged, or more than 4096 pixels wide or high."},
+	KEPT_THEME = {.title = "Theme kept",
+		.text = "It is first in the row of themes. Press Done to use this look now."},
+	ALREADY_KEPT = {.title = "Already kept", .text = "This look is one of your themes."},
+	NO_ROOM = {.title = "Three is the most",
+		.text = "Remove one of your themes first."},
+	ASK_FORGET = {.title = "Remove this theme?",
+		.text = "What is on your Vita now stays as it is.", .ok = "Remove", .other = "Cancel", .ok_does = DO_FORGET},
 	NO_PICTURE = {.title = "Couldn't open your picture",
 		.text = "Nothing was changed. Choose your picture again, or another one."},
 	PICTURE_GONE = {.title = "Your picture has gone",

@@ -65,7 +65,7 @@ static void drag(int x, int y, int to_x, int to_y) {
 /* Every message fits, with the longest names in it, and so do the words on its buttons. */
 static void words(void) {
 	const Words *all[] = {&SAVED_RESTART, &SAVED_RESTART_OPEN, &SAVED_LIVE, &SAVED_ORIGINAL, &OPEN_PAGE, &STILL_TRYING, &ALREADY_ORIGINAL,
-	                      &ASK_REMOVE, &REMOVED, &PART_LEFT, &UPDATED, &FROZE, &BOOT_FAILED, &SETTINGS_FAILED, &BAD_PICTURE, &SOME_PICTURES, &NO_PICTURE, &PICTURE_GONE,
+	                      &ASK_REMOVE, &REMOVED, &PART_LEFT, &UPDATED, &FROZE, &BOOT_FAILED, &SETTINGS_FAILED, &BAD_PICTURE, &SOME_PICTURES, &NO_PICTURE, &KEPT_THEME, &ALREADY_KEPT, &NO_ROOM, &ASK_FORGET, &PICTURE_GONE,
 	                      &NO_PLUGIN, &NO_SPACE, &NO_LIST, &NOT_REMOVED};
 	for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
 		const Words *w = all[i];
@@ -146,6 +146,39 @@ int main(int argc, char **argv) {
 		ui_key(&s, K_TRIANGLE);
 		assert(s.colour[VC_SETTINGS] != first);
 		assert(ui_key(&s, K_CIRCLE) == DO_NOTHING && s.colour[VC_SETTINGS] == before);
+	}
+	{ /* keeping themes: three at most, first in the row, and removed again */
+		static Ui s;
+		s = ui;
+		assert(ui_key(&s, K_START) == DO_LISTS && s.mines == 1 && s.above == ALERT);
+		ui_key(&s, K_CROSS);
+		assert(ui_key(&s, K_START) == DO_NOTHING && s.mines == 1);
+		ui_key(&s, K_CROSS);
+		for (int i = 0; i < 3; i++) {
+			ui_key(&s, K_TRIANGLE);
+			ui_key(&s, K_START);
+			ui_key(&s, K_CROSS);
+		}
+		assert(s.mines == MINE);
+		ui_key(&s, K_CIRCLE);
+		for (int i = 0; i < 20; i++)
+			ui_key(&s, K_LEFT);
+		assert(s.card == 0);
+		assert(ui_key(&s, K_TRIANGLE) == DO_NOTHING && s.above == ALERT);
+		assert(ui_key(&s, K_CROSS) == DO_FORGET);
+		uint32_t second = s.mine[1].look.colour[VC_SETTINGS];
+		ui_forget(&s);
+		assert(s.mines == MINE - 1 && s.mine[0].look.colour[VC_SETTINGS] == second);
+		assert(ui_key(&s, K_CROSS) == DO_SAVE && s.colour[VC_SETTINGS] == second);
+		ui_saved(&s);
+		assert(s.card == 0);
+		ui = s;
+		shot("mine");
+		ui.mines = 0;
+		ui = s;
+		ui.mines = 0;
+		ui_saved(&ui);
+		ui_key(&ui, K_SQUARE);
 	}
 	ui_key(&ui, K_TRIANGLE);
 	shot("shuffle");

@@ -17,6 +17,7 @@
 #define RECENTS 6
 #define SHORTCUTS 24 /* how many favourites are in the short row */
 #define THEMES 7
+#define MINE 3 /* themes of their own that can be kept */
 #define SWATCHES 13
 #define CODE_VERSION 20 /* the largest: its dots are still big enough for a phone */
 #define CODE_TEXT 858   /* what fits in that */
@@ -47,6 +48,8 @@ typedef struct {
 	uint32_t colour[VC_PARTS];
 	int choice;       /* the guide's picture */
 	struct { Look look; int choice; } saved;
+	struct { Look look; int choice; } mine[MINE];
+	int mines;
 	int installed;
 
 	int card, pos;    /* THEMED: which one, and 256 times where the row is on its way there */
@@ -80,6 +83,7 @@ void ui_init(Ui *ui);
 void ui_code(Ui *ui, const char *text); /* text of up to CODE_TEXT letters */
 void ui_saved(Ui *ui);                  /* what is chosen now is what is saved; back to the themes */
 void ui_say(Ui *ui, const Words *w, const char *names);
+void ui_forget(Ui *ui);                 /* removes the kept theme that is in the middle */
 void ui_used(Ui *ui, int choice);       /* it goes to the front of the last ones used */
 int ui_shows(const Ui *ui, int choice); /* whether a picture is, or may soon be, on the screen */
 int ui_wants(const Ui *ui);             /* a picture that is to be seen and has no thumb yet, or -1 */

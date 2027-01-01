@@ -136,19 +136,60 @@ static int saved_theme(const Ui *ui) {
 	return THEMES;
 }
 
-static int own_card(const Ui *ui) { return saved_theme(ui) == THEMES; }
-static int cards(const Ui *ui) { return THEMES + own_card(ui); }
-static Look card_look(const Ui *ui, int card) { return own_card(ui) && !card ? ui->saved.look : theme_look(card - own_card(ui)); }
-static const char *card_name(const Ui *ui, int card) { return own_card(ui) && !card ? "Your colours" : THEME[card - own_card(ui)].name; }
-static int in_use(const Ui *ui, int card) {
-	int t = saved_theme(ui);
-	return ui->installed && t >= 0 && card == (t == THEMES ? 0 : t);
+/* The row: the themes they kept, then what is saved if it is none of those or ours, then ours. */
+static int kept_like(const Ui *ui, const Look *l, int choice) {
+	for (int i = 0; i < ui->mines; i++)
+		if (same_look(&ui->mine[i].look, l) && ui->mine[i].choice == choice)
+			return i;
+	return -1;
 }
+static int own_card(const Ui *ui) { return saved_theme(ui) == THEMES && kept_like(ui, &ui->saved.look, ui->saved.choice) < 0; }
+static int before(const Ui *ui) { return ui->mines + own_card(ui); } /* the first of ours */
+static int cards(const Ui *ui) { return before(ui) + THEMES; }
+static Look card_look(const Ui *ui, int card) {
+	return card < ui->mines ? ui->mine[card].look : card < before(ui) ? ui->saved.look : theme_look(card - before(ui));
+}
+static int card_choice(const Ui *ui, int card) { return card < ui->mines ? ui->mine[card].choice : ui->saved.choice; }
+static const char *card_name(const Ui *ui, int card) {
+	static const char *const MY[MINE] = {"My theme 1", "My theme 2", "My theme 3"};
+	return card < ui->mines ? MY[card] : card < before(ui) ? "Your colours" : THEME[card - before(ui)].name;
+}
+static int saved_card(const Ui *ui) {
+	int t = saved_theme(ui), k = t < 0 ? -1 : kept_like(ui, &ui->saved.look, ui->saved.choice);
+	return t < 0 ? -1 : k >= 0 ? k : t == THEMES ? ui->mines : before(ui) + t;
+}
+static int in_use(const Ui *ui, int card) { return ui->installed && card == saved_card(ui); }
 
 static void take_card(Ui *ui) {
 	Look l = card_look(ui, ui->card);
 	memcpy(ui->on, l.on, sizeof(ui->on));
 	memcpy(ui->colour, l.colour, sizeof(ui->colour));
+	ui->choice = card_choice(ui, ui->card);
+}
+
+static void keep_theme(Ui *ui) {
+	Look l;
+	memcpy(l.on, ui->on, sizeof(l.on));
+	memcpy(l.colour, ui->colour, sizeof(l.colour));
+	if (kept_like(ui, &l, ui->choice) >= 0)
+		ui_say(ui, &ALREADY_KEPT, "");
+	else if (ui->mines == MINE)
+		ui_say(ui, &NO_ROOM, "");
+	else {
+		ui->mine[ui->mines].look = l;
+		ui->mine[ui->mines++].choice = ui->choice;
+		ui_say(ui, &KEPT_THEME, "");
+	}
+}
+
+void ui_forget(Ui *ui) {
+	if (ui->card >= ui->mines)
+		return;
+	for (int i = ui->card; i + 1 < ui->mines; i++)
+		ui->mine[i] = ui->mine[i + 1];
+	ui->mines--;
+	ui->card = ui->card < cards(ui) ? ui->card : cards(ui) - 1;
+	ui->pos = ui->card * 256;
 }
 
 static void take_back(Ui *ui) {
@@ -166,9 +207,9 @@ void ui_saved(Ui *ui) {
 	memcpy(ui->saved.look.on, ui->on, sizeof(ui->on));
 	memcpy(ui->saved.look.colour, ui->colour, sizeof(ui->colour));
 	ui->saved.choice = ui->choice;
-	int t = saved_theme(ui);
+	int c = saved_card(ui);
 	ui->mode = THEMED;
-	ui->card = t < 0 || t == THEMES ? 0 : t;
+	ui->card = c < 0 ? ui->mines : c; /* nothing in use: the first of ours */
 	ui->pos = ui->card * 256;
 }
 
@@ -277,10 +318,13 @@ static int mode_buttons(const Ui *ui, Button *b) {
 		b[n++] = (Button){{258, 464, 212, 56}, K_CROSS, in_use(ui, ui->card) ? "In use" : "Use theme", SOLID};
 		b[n++] = (Button){{484, 464, 212, 56}, K_SQUARE, "Customise", CLEAR};
 		b[n++] = (Button){{782, 464, 154, 56}, K_START, "Menu", CLEAR};
+		if (ui->card < ui->mines)
+			b[n++] = (Button){{24, 464, 184, 56}, K_TRIANGLE, "Remove", CLEAR};
 	} else if (ui->mode == EDIT) {
 		b[n++] = (Button){{24, 58, 142, 50}, K_CIRCLE, "Cancel", CLEAR};
 		b[n++] = (Button){{806, 58, 130, 50}, K_CROSS, "Done", SOLID};
 		b[n++] = (Button){{630, 58, 164, 50}, K_TRIANGLE, "Shuffle", CLEAR};
+		b[n++] = (Button){{450, 58, 168, 50}, K_START, "Keep", CLEAR};
 	} else if (ui->mode == GRID) {
 		b[n++] = (Button){{24, 17, 118, 50}, K_CIRCLE, "Back", FLAT};
 		b[n++] = (Button){{398, 17, 196, 50}, K_TRIANGLE, ui->oldest_first ? "Oldest first" : "Newest first", FLAT};
@@ -499,6 +543,8 @@ Action ui_key(Ui *ui, Key k) {
 			move_card(ui, -1);
 		if (k == K_RIGHT || k == K_R)
 			move_card(ui, 1);
+		if (k == K_TRIANGLE && ui->card < ui->mines)
+			ui_say(ui, &ASK_FORGET, "");
 		if (k == K_START) {
 			ui->above = MENU;
 			ui->item = 0;
@@ -524,6 +570,11 @@ Action ui_key(Ui *ui, Key k) {
 			return save(ui);
 		if (k == K_TRIANGLE)
 			shuffle(ui);
+		if (k == K_START) {
+			int had = ui->mines;
+			keep_theme(ui);
+			return ui->mines > had ? DO_LISTS : DO_NOTHING;
+		}
 		if (ui->part == P_GUIDE) {
 			if (by)
 				step_choice(ui, by);
@@ -701,6 +752,9 @@ int ui_shows(const Ui *ui, int choice) {
 	int list[ROW_MOST], n = short_row(ui, list);
 	if (choice == ui->choice || choice == ui->saved.choice)
 		return 1;
+	for (int i = 0; i < ui->mines; i++)
+		if (ui->mine[i].choice == choice)
+			return 1;
 	for (int i = 0; i < n; i++)
 		if (list[i] == choice)
 			return 1;
@@ -716,6 +770,9 @@ static int wanted(const Ui *ui, int c) { return c >= CHOICE_OURS && !ui->thumb[c
 int ui_wants(const Ui *ui) {
 	if (wanted(ui, ui->choice))
 		return ui->choice;
+	for (int i = 0; i < ui->mines; i++)
+		if (wanted(ui, ui->mine[i].choice))
+			return ui->mine[i].choice;
 	if (ui->mode == EDIT && ui->part == P_GUIDE) {
 		int list[ROW_MOST], n = short_row(ui, list);
 		for (int i = 0; i < n; i++) {
@@ -753,7 +810,7 @@ static void gate(int y) {
 }
 
 /* Settings' page on the home screen, roughly, as a theme makes it. */
-static void vita(const Ui *ui, const Look *l) {
+static void vita(const Ui *ui, const Look *l, int choice) {
 	static uint32_t cell[VC_CELL_W * VC_CELL_H];
 	uint32_t c[VC_PARTS];
 	for (int i = 0; i < VC_PARTS; i++)
@@ -767,7 +824,7 @@ static void vita(const Ui *ui, const Look *l) {
 	image(cell, VC_CELL_W, VC_CELL_H, (Box){893, 6, VC_CELL_W, VC_CELL_H}, 0, CLEARLY);
 	page((Box){56, 62, SCREEN_W - 112, SCREEN_H - 62}, 12, c[VC_SETTINGS]);
 	gate(116);
-	guide(ui, ui->choice, (Box){140, 306, 126, 126});
+	guide(ui, choice, (Box){140, 306, 126, 126});
 	text(SUB, 286, 354, WHITE, "User's Guide");
 }
 
@@ -882,7 +939,7 @@ static int ease(float *v, float to, int ms) {
 #define CARD_H 329
 #define EDGE 44 /* room for the shadow */
 static const Box CARD = {190, 60, CARD_W, CARD_H};
-static struct { Layer *l; Look look; const uint32_t *guide; int choice, used; } kept[THEMES + 1];
+static struct { Layer *l; Look look; const uint32_t *guide; int choice, used; } kept[THEMES + 1 + MINE];
 static uint32_t *card_px;
 
 static void paint_card(const Ui *ui, const int *a) {
@@ -894,7 +951,7 @@ static void paint_card(const Ui *ui, const int *a) {
 
 static int is_kept(const Ui *ui, int card) {
 	Look l = card_look(ui, card);
-	return kept[card].used && same_look(&kept[card].look, &l) && kept[card].guide == ui->thumb[ui->choice] && kept[card].choice == ui->choice;
+	return kept[card].used && same_look(&kept[card].look, &l) && kept[card].guide == ui->thumb[card_choice(ui, card)] && kept[card].choice == card_choice(ui, card);
 }
 
 static const Layer *card_layer(const Ui *ui, int card) {
@@ -908,10 +965,10 @@ static const Layer *card_layer(const Ui *ui, int card) {
 		return NULL;
 	kept[card].used = 1;
 	kept[card].look = card_look(ui, card);
-	kept[card].guide = ui->thumb[ui->choice];
-	kept[card].choice = ui->choice;
+	kept[card].choice = card_choice(ui, card);
+	kept[card].guide = ui->thumb[kept[card].choice];
 	draw_to((Canvas){canvas[0], SCREEN_W, SCREEN_H});
-	vita(ui, &kept[card].look);
+	vita(ui, &kept[card].look, kept[card].choice);
 	shrink(card_px, CARD_W, CARD_H, canvas[0], SCREEN_W, SCREEN_H);
 	cut(ui, kept[card].l, 0, 0, (Box){CARD.x - EDGE, CARD.y - EDGE, CARD_W + 2 * EDGE, CARD_H + 2 * EDGE}, paint_card, NULL);
 	return kept[card].l;
@@ -986,7 +1043,7 @@ static void themes(const Ui *ui) {
 				           (Place){480 + off * 572 - w / 2, 200.5f + 17 * far - h / 2, w, h}, 0xFFFFFFFF);
 		}
 	int away = abs(at * 256 - ui->pos);
-	put(piece(ui, paint_name, (Box){180, 370, 600, 60}, (const int[ABOUT]){at, own_card(ui)}), 0, 0, faded(255 - away * 2));
+	put(piece(ui, paint_name, (Box){180, 370, 600, 60}, (const int[ABOUT]){at, before(ui), ui->mines}), 0, 0, faded(255 - away * 2));
 	for (int i = 0; i < n; i++)
 		put(piece(ui, paint_dot, (Box){0, 0, 16, 16}, NULL), (float)(480 - n * 17 / 2 + i * 17 - 4), 430, faded(i == at ? 255 : 110));
 }
