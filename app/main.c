@@ -485,7 +485,10 @@ static int make_page(const unsigned char *guide, int gw, int gh) {
 			unsigned char *px = guide ? calloc((size_t)(w * h), 4) : NULL;
 			if (px) {
 				/* Wide, if it has room for words too: the picture goes on the left. */
-				picture_fit(px, w, 0, 0, w > h * 3 / 2 ? h : w, h, guide, gw, gh);
+				int bw = w > h * 3 / 2 ? h : w, bh = h;
+				/* Ours have no empty edge of their own: at full size they are too big here. Theirs are as they made them. */
+				int ix = ui.choice < CHOICE_FILE ? bw * 15 / 100 : 0, iy = ui.choice < CHOICE_FILE ? bh * 15 / 100 : 0;
+				picture_fit(px, w, ix, iy, bw - 2 * ix, bh - 2 * iy, guide, gw, gh);
 				ok &= put_png(e.d_name, picture_png(px, w, h, &out_len), out_len);
 			}
 			free(px);

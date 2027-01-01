@@ -796,6 +796,8 @@ int ui_wants(const Ui *ui) {
 
 static void guide(const Ui *ui, int choice, Box b) {
 	if (choice != CHOICE_SONY && ui->thumb[choice] && !ui->broken[choice]) {
+		if (choice < CHOICE_FILE) /* ours, smaller, as on the Vita's page */
+			b = (Box){b.x + b.w * 15 / 100, b.y + b.h * 15 / 100, b.w * 70 / 100, b.h * 70 / 100};
 		image(ui->thumb[choice], THUMB, THUMB, b, 0, CLEARLY);
 		return;
 	}
