@@ -20,7 +20,8 @@ static const char *const PART_NAMES[PARTS] = {"Page", "Clock", "Top bar", "Batte
 /* The order on the screen, from Settings' own look to the last theme. */
 static const struct { const char *name; uint32_t colour[VC_PARTS]; } THEME[THEMES] = {
 	{"Blossom", {0xE647B6, 0xC2208F, 0xF6D3F2, 0xE538B1}},
-	{"Ember", {0xF26A2E, 0x9E3208, 0xFFE0CE, 0xF0632D}},
+	{"Gold", {0xB7A871, 0x5F552E, 0xCEC4A0, 0xB7A871}},
+	{"Sand", {0xCEC4A0, 0xFFFFFF, 0xB7A871, 0xFFFFFF}},
 	{"Mint", {0x1FAF8B, 0x0B6B54, 0xCFF3E7, 0x1FAF8B}},
 	{"Sky", {0x2F95F0, 0x0A5AA8, 0xD6ECFF, 0x2F95F0}},
 	{"Lavender", {0x8E62E0, 0x5A2FB0, 0xE6DAFF, 0x8E5BE8}},
